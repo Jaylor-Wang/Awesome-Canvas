@@ -33,16 +33,17 @@ jobs:
       - name: Package web artifacts
         run: |
           cd web/dist
-          zip -r ../../awesome-canvas-web.zip .
+          ZIP_NAME="awesome-canvas-${{ github.ref_name }}-web.zip"
+          zip -r "../../${ZIP_NAME}" .
+          echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
 
       - name: Upload artifact to Release
         uses: softprops/action-gh-release@v2
         if: github.event_name == 'release'
         with:
-          files: awesome-canvas-web.zip
+          files: ${{ env.ZIP_NAME }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   build-and-push-docker:
     name: Build & Push Docker Image
     runs-on: ubuntu-latest
