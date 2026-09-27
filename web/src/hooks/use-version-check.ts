@@ -1,15 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { App } from "antd";
 import { useTranslation } from "react-i18next";
-import { APP_VERSION } from "@/constant/env";
-import { parseChangelog, type ReleaseInfo } from "@/lib/release";
+import { APP_VERSION, GITHUB_RELEASES_URL, GITHUB_REPO_URL } from "@/constant/env";
 
 const latestVersionUrl = "https://raw.githubusercontent.com/Jaylor-Wang/Awesome-Canvas/main/VERSION";
-const latestChangelogUrl = "https://raw.githubusercontent.com/Jaylor-Wang/Awesome-Canvas/main/CHANGELOG.md";
-
-function readLocalReleases(): ReleaseInfo[] {
-    return __APP_RELEASES__ || [];
-}
 
 function toVersionParts(version: string) {
     const match = version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
@@ -25,58 +19,45 @@ function isNewerVersion(latestVersion: string, currentVersion: string) {
 
 export function useVersionCheck() {
     const { t } = useTranslation();
-    const currentVersion = APP_VERSION;
     const { message } = App.useApp();
-    const localReleases = useMemo(readLocalReleases, []);
-    const [latestVersion, setLatestVersion] = useState(currentVersion);
-    const [releases, setReleases] = useState<ReleaseInfo[]>(localReleases);
+    const [latestVersion, setLatestVersion] = useState(APP_VERSION);
     const [checking, setChecking] = useState(false);
     const [open, setOpen] = useState(false);
-    const hasNewVersion = isNewerVersion(latestVersion, currentVersion);
-
-    const checkLatestVersion = useCallback(async () => {
-        try {
-            const response = await fetch(latestVersionUrl);
-            if (!response.ok) return false;
-            const version = await response.text();
-            setLatestVersion(version.trim() || currentVersion);
-            return true;
-        } catch {
-            return false;
-        }
-    }, [currentVersion]);
+    const hasNewVersion = isNewerVersion(latestVersion, APP_VERSION);
 
     const checkLatestRelease = useCallback(
         async (showMessage = false) => {
             setChecking(true);
             try {
-                const [versionResponse, changelogResponse] = await Promise.all([fetch(latestVersionUrl), fetch(latestChangelogUrl)]);
-                if (!versionResponse.ok) throw new Error(t("version.readFailed"));
-                if (!changelogResponse.ok) throw new Error(t("version.changelogFailed"));
-                const [version, changelog] = await Promise.all([versionResponse.text(), changelogResponse.text()]);
-                setLatestVersion(version.trim() || currentVersion);
-                if (changelog.trim()) setReleases(parseChangelog(changelog));
-                if (showMessage) message.success(t("version.updated"));
+                const response = await fetch(latestVersionUrl);
+                if (!response.ok) throw new Error(t("version.readFailed"));
+                const version = (await response.text()).trim() || APP_VERSION;
+                setLatestVersion(version);
+                if (showMessage) {
+                    if (isNewerVersion(version, APP_VERSION)) {
+                        message.info(`${t("version.hasNew")}: ${version}`);
+                    } else {
+                        message.success(t("version.alreadyLatest"));
+                    }
+                }
                 return true;
             } catch {
-                setLatestVersion(currentVersion);
-                setReleases(localReleases);
+                setLatestVersion(APP_VERSION);
                 if (showMessage) message.error(t("version.updateFailed"));
                 return false;
             } finally {
                 setChecking(false);
             }
         },
-        [currentVersion, localReleases, message, t],
+        [message, t],
     );
-
     useEffect(() => {
-        void checkLatestVersion();
-    }, [checkLatestVersion]);
+        void checkLatestRelease(false);
+    }, [checkLatestRelease]);
 
     const openReleaseModal = useCallback(() => {
         setOpen(true);
-        void checkLatestRelease();
+        void checkLatestRelease(false);
     }, [checkLatestRelease]);
 
     return {
@@ -84,9 +65,10 @@ export function useVersionCheck() {
         setOpen,
         openReleaseModal,
         latestVersion,
-        releases,
         checking,
         hasNewVersion,
         checkLatestRelease,
+        repoUrl: GITHUB_REPO_URL,
+        releasesUrl: GITHUB_RELEASES_URL,
     };
 }

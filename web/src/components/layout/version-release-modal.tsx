@@ -1,22 +1,10 @@
 import type { CSSProperties } from "react";
-import { Modal, Tag, Timeline } from "antd";
-import type { TFunction } from "i18next";
+import { GithubOutlined } from "@ant-design/icons";
+import { Modal } from "antd";
+import { ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useVersionCheck } from "@/hooks/use-version-check";
 import { APP_VERSION } from "@/constant/env";
-
-function getTagColor(type: string) {
-    if (type === "新增" || type === "Added") return "green";
-    if (type === "修复" || type === "Fixed") return "red";
-    if (type === "调整" || type === "Changed") return "blue";
-    if (type === "文档" || type === "Docs") return "purple";
-    return "default";
-}
-
-function releaseTypeLabel(type: string, t: TFunction) {
-    const key = ({ 新增: "added", 修复: "fixed", 调整: "changed", 优化: "optimized", 文档: "docs" } as Record<string, string>)[type];
-    return key ? t(`version.types.${key}`) : type;
-}
+import { useVersionCheck } from "@/hooks/use-version-check";
 
 type VersionReleaseModalProps = {
     className?: string;
@@ -25,7 +13,7 @@ type VersionReleaseModalProps = {
 
 export function VersionReleaseModal({ className, style }: VersionReleaseModalProps) {
     const { t } = useTranslation();
-    const { open, setOpen, openReleaseModal, latestVersion, releases, checking, hasNewVersion, checkLatestRelease } = useVersionCheck();
+    const { open, setOpen, openReleaseModal, latestVersion, checking, hasNewVersion, checkLatestRelease, repoUrl, releasesUrl } = useVersionCheck();
 
     return (
         <>
@@ -38,56 +26,70 @@ export function VersionReleaseModal({ className, style }: VersionReleaseModalPro
             >
                 <span className="relative inline-flex">
                     {APP_VERSION}
-                    {hasNewVersion ? <span className="absolute -right-1.5 -top-1 size-1.5 rounded-full bg-green-500" /> : null}
+                    {hasNewVersion ? <span className="absolute -right-1.5 -top-1 size-1.5 rounded-full bg-emerald-500" /> : null}
                 </span>
             </button>
-            <Modal title={t("version.title")} open={open} width={680} centered footer={null} onCancel={() => setOpen(false)}>
-                <div className="mb-5 grid grid-cols-2 gap-3">
+            <Modal title={t("version.title")} open={open} width={440} centered footer={null} onCancel={() => setOpen(false)}>
+                <div className="grid grid-cols-2 gap-3 pt-1">
                     <div className="rounded-lg border border-stone-200 p-3 dark:border-stone-800">
                         <div className="text-xs text-stone-500 dark:text-stone-400">{t("version.currentVersion")}</div>
                         <div className="mt-1 text-base font-semibold text-stone-950 dark:text-stone-100">{APP_VERSION}</div>
                     </div>
                     <div className="rounded-lg border border-stone-200 p-3 dark:border-stone-800">
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center justify-between gap-2">
                             <div className="text-xs text-stone-500 dark:text-stone-400">{t("version.latestVersion")}</div>
                             <button
                                 type="button"
-                                className="cursor-pointer bg-transparent p-0 text-[11px] font-normal text-stone-400 underline-offset-2 transition hover:text-stone-700 hover:underline dark:text-stone-500 dark:hover:text-stone-300"
+                                disabled={checking}
+                                className="cursor-pointer bg-transparent p-0 text-[11px] font-normal text-stone-400 underline-offset-2 transition hover:text-stone-700 hover:underline disabled:opacity-50 dark:text-stone-500 dark:hover:text-stone-300"
                                 onClick={() => void checkLatestRelease(true)}
                             >
                                 {t(checking ? "version.checking" : "version.checkUpdates")}
                             </button>
                         </div>
-                        <div className="mt-1 text-base font-semibold text-stone-950 dark:text-stone-100">{latestVersion}</div>
+                        <div className="mt-1 flex items-center gap-2">
+                            <span className="text-base font-semibold text-stone-950 dark:text-stone-100">{latestVersion}</span>
+                            {hasNewVersion ? (
+                                <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                                    {t("version.hasNew")}
+                                </span>
+                            ) : null}
+                        </div>
                     </div>
                 </div>
-                <div className="max-h-[56vh] overflow-y-auto pr-2">
-                    <Timeline
-                        items={releases.map((release) => ({
-                            content: (
-                                <div>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span className="text-sm font-semibold text-stone-950 dark:text-stone-100">{release.version === "Unreleased" ? t("version.unreleased") : release.version}</span>
-                                        <span className="text-xs text-stone-500 dark:text-stone-400">{release.date}</span>
-                                        <div className="flex min-w-0 items-center gap-1.5">
-                                            {release.version === latestVersion ? <Tag color="green">{t("version.latest")}</Tag> : null}
-                                            {release.version === APP_VERSION ? <Tag>{t("version.current")}</Tag> : null}
-                                        </div>
-                                    </div>
-                                    <div className="mt-2 space-y-1.5">
-                                        {release.items.map((item, index) => (
-                                            <div key={`${release.version}-${index}`} className="flex items-start gap-2 text-sm leading-6 text-stone-700 dark:text-stone-300">
-                                                <Tag color={getTagColor(item.type)} className="m-0 mt-0.5 shrink-0 whitespace-nowrap">
-                                                    {releaseTypeLabel(item.type, t)}
-                                                </Tag>
-                                                <span className="min-w-0 flex-1">{item.content}</span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            ),
-                        }))}
-                    />
+
+                {hasNewVersion ? (
+                    <a
+                        href={releasesUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-3 flex items-center justify-between rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs font-medium text-emerald-600 transition hover:bg-emerald-500/10 dark:text-emerald-400"
+                    >
+                        <span>{t("version.newVersionHint")}</span>
+                        <ExternalLink className="size-3.5 shrink-0" />
+                    </a>
+                ) : null}
+
+                <div className="mt-4 grid grid-cols-2 gap-2.5 pt-1">
+                    <a
+                        href={repoUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-center gap-2 rounded-lg border border-stone-200 py-2 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-950 dark:border-stone-800 dark:text-stone-300 dark:hover:bg-stone-800/60 dark:hover:text-white"
+                    >
+                        <GithubOutlined className="text-sm" />
+                        <span>{t("version.viewOnGithub")}</span>
+                        <ExternalLink className="size-3 opacity-50" />
+                    </a>
+                    <a
+                        href={releasesUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center justify-center gap-1.5 rounded-lg border border-stone-200 py-2 text-xs font-medium text-stone-700 transition hover:bg-stone-50 hover:text-stone-950 dark:border-stone-800 dark:text-stone-300 dark:hover:bg-stone-800/60 dark:hover:text-white"
+                    >
+                        <span>{t("version.viewReleases")}</span>
+                        <ExternalLink className="size-3 opacity-50" />
+                    </a>
                 </div>
             </Modal>
         </>
