@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { App, Button, Input, Tooltip } from "antd";
 import copyToClipboard from "copy-to-clipboard";
-import { Copy, KeyRound, Link2, PlugZap } from "lucide-react";
+import { Copy, Cpu, KeyRound, Link2, PlugZap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -34,7 +34,7 @@ export function AgentConnectView({
 }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
-    const steps = [{ title: t("agent.connect.pluginTitle"), text: t("agent.connect.pluginText") }, { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "npx -y @basketikun/canvas-agent@latest" }];
+    const steps = [{ title: t("agent.connect.pluginTitle"), text: t("agent.connect.pluginText") }, { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "cd canvas-mcp && npm start" }];
     const statusText = connectError ? t("agent.status.failed") : connected ? activity : enabled ? t("agent.status.connecting") : t("agent.status.disconnected");
     const statusColor = connectError ? "#dc2626" : connected ? "#16a34a" : enabled ? "#d97706" : theme.node.muted;
     const copyCommand = (command: string) => {
@@ -147,6 +147,41 @@ export function AgentConnectView({
                                 {connectError}
                             </div>
                         ) : null}
+                    </div>
+                </div>
+                <div className="rounded-lg border p-3" style={{ borderColor: theme.node.stroke }}>
+                    <div className="flex items-center gap-2">
+                        <Cpu className="size-4 text-emerald-500" />
+                        <span className="text-sm font-medium leading-5">外部 Agent MCP 接入指南</span>
+                    </div>
+                    <div className="mt-1 text-xs leading-5" style={{ color: theme.node.muted }}>
+                        连接本地 Agent 后，可配置给 Cursor、Claude Desktop、Cline 或 Windsurf，实现外部 Agent 毫秒级直接控制画布。
+                    </div>
+                    <div className="mt-3 grid gap-2">
+                        {[
+                            {
+                                label: "Cursor / Windsurf / Cline (mcpServers 配置)",
+                                snippet: JSON.stringify({ mcpServers: { "awesome-canvas": { command: "node", args: ["./canvas-mcp/dist/index.js", "mcp", "--core"] } } }, null, 2),
+                            },
+                            {
+                                label: "Claude Code CLI 命令",
+                                snippet: "claude mcp add --scope user --transport stdio awesome-canvas -- node ./canvas-mcp/dist/index.js mcp --core",
+                            },
+                        ].map((item) => (
+                            <div key={item.label} className="rounded-md border p-2" style={{ borderColor: theme.node.stroke }}>
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-medium" style={{ color: theme.node.text }}>{item.label}</span>
+                                    <Tooltip title={t("agent.connect.copyCommand")}>
+                                        <Button size="small" type="text" className="!h-6 !px-1.5 text-xs" icon={<Copy className="size-3.5" />} onClick={() => copyCommand(item.snippet)}>
+                                            复制
+                                        </Button>
+                                    </Tooltip>
+                                </div>
+                                <pre className="mt-1 overflow-x-auto rounded bg-black/5 p-1.5 text-[11px] leading-4 dark:bg-white/5" style={{ color: theme.node.muted }}>
+                                    {item.snippet}
+                                </pre>
+                            </div>
+                        ))}
                     </div>
                 </div>
             </div>

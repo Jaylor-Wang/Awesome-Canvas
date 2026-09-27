@@ -13,9 +13,9 @@
   - **图像**：文生图、图生图、多参考图编排（ControlNet / IP-Adapter 范式）、局部重绘（Inpainting Mask 涂鸦）、九宫格分镜切图、超分辨率放大（Upscale）。
   - **视频与音频**：首尾帧生视频、参考图生视频、多通道音频合成与音视频参数自由配置。
   - **多引擎支持**：兼容标准 OpenAI 格式，全面适配主流云端 API、商业中转服务与自建模型网关。
-- **本地 Agent 与 MCP 协议**：
-  - 内置独立的本地 `Canvas Agent`，遵循 **MCP (Model Context Protocol)** 规范。
-  - 深度打通终端大模型智能体（如 Claude Code、Codex），Agent 可通过自然语言调用 25+ 细粒度工具，在画布上自动创建节点、排布管线并并发执行生成。
+- **标准 MCP 协议与外部智能体控制**：
+  - 项目内置 **Canvas MCP Server (`canvas-mcp`)**，遵循标准 **Model Context Protocol (MCP)** 规范。
+  - 外部 Agent（Cursor、Claude Desktop、Claude Code、Cline、Windsurf 等）可直接通过本地 stdio MCP 协议纳管并高效控制画布，毫秒级执行 10+ 核心原子工具与实时 Resources 读取，并由前端提供完整的 Undo 撤销保护。
 - **本地优先与数据安全**：
   - 核心工程、生成记录与媒体资产完全保存在浏览器本地（IndexedDB / LocalForage），保证创作数据隐私。
   - 支持工程 JSON 导入导出与 WebDAV 远程私有备份。
@@ -27,11 +27,10 @@
 ```
 Awesome-Canvas/
 ├── web/            # 前端核心工作台 (React 19 + Vite 7 + Tailwind 4 + Zustand 5 + Ant Design 6)
-├── canvas-agent/   # 本地 MCP Agent 服务 (@modelcontextprotocol/sdk)
-├── canvas-proxy/   # 本地轻量级请求与流式转发网关
+├── canvas-mcp/     # 内置 MCP Server 与全双工 WebSocket 网关 (@modelcontextprotocol/sdk)
+├── canvas-proxy/   # 可选本地网络跨域转发工具 (仅在第三方 API 限制 CORS 时按需使用)
 ├── plugins/        # 动态节点插件系统与 TypeScript SDK
 └── docs/           # 项目与插件开发文档
-```
 
 ---
 
@@ -56,8 +55,31 @@ npm run dev
 
 启动后在浏览器中访问 `http://localhost:3000`。
 
-首次进入可在右上角设置面板中配置自定义的 API `Base URL` 与 `API Key`，即可开始创作。
+### 外部 Agent (MCP) 接入
 
+若需使用 Cursor、Claude Desktop 或 Cline 等外部 Agent 控制画布，启动内置的 MCP Server：
+
+```bash
+cd canvas-mcp
+npm install
+npm run build
+npm start
+```
+
+在外部 Agent（如 Cursor 的 `.cursor/mcp.json`）中直接配置本地路径（无需额外安装 npm）：
+
+```json
+{
+  "mcpServers": {
+    "awesome-canvas": {
+      "command": "node",
+      "args": ["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]
+    }
+  }
+}
+```
+
+首次进入可在右上角设置面板中配置自定义的 API `Base URL` 与 `API Key`，即可开始创作。
 ---
 
 ## 贡献者

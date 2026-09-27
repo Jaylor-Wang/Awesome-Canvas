@@ -1,12 +1,12 @@
 {
-  "name": "@basketikun/canvas-agent",
-  "version": "0.6.0",
-  "license": "MIT",
+  "name": "canvas-mcp",
+  "version": "0.20.0",
+  "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "canvas-agent": "dist/index.js"
+    "canvas-mcp": "dist/index.js"
   },
   "files": [
     "dist",
@@ -18,8 +18,7 @@
     "debug": "tsx src/index.ts --debug",
     "test": "tsx --test src/config.test.ts src/canvas/operations.test.ts src/canvas/session.test.ts src/agent/codex-client.test.ts src/agent/codex-history.test.ts src/agent/message-metadata.test.ts src/skills/store.test.ts src/utils/agent-runtime.test.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
-    "prepack": "npm run build"
+    "start": "node dist/index.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.1",
@@ -28,19 +27,18 @@
     "gray-matter": "^4.0.3",
     "strip-ansi": "7.2.0",
     "winston": "^3.19.0",
+    "ws": "^8.22.0",
     "yaml": "^2.9.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.1",
     "tsx": "^4.19.0",
     "typescript": "^5.8.0"
   },
   "engines": {
     "node": ">=18"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }

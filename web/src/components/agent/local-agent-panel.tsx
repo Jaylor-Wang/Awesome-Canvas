@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { App, Button, Tooltip } from "antd";
 import dayjs from "dayjs";
-import { Bot, History, MessageSquare, PanelRightClose, PlugZap, Plus, Sparkles, Terminal } from "lucide-react";
+import { Bot, History, MessageSquare, PanelRightClose, PlugZap, Plus, Sparkles, Terminal, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import i18n from "@/i18n";
@@ -21,7 +21,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useAgentStore, type AgentAttachment, type AgentBootstrapStatus, type AgentCanvasContext, type AgentCanvasReference, type AgentChatItem, type AgentConversationState, type AgentModel, type AgentPendingApproval, type AgentPendingToolCall, type AgentPermissionMode, type AgentReasoningEffort, type AgentThreadSummary } from "@/stores/use-agent-store";
 import { type CanvasAgentOp, type CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
 import { isSiteTool, runSiteTool } from "@/lib/agent/agent-site-tools";
-import { acknowledgeCodexHistory, activateAgentClient, AgentApiError, discoverAgentConfig, fetchAgentJson, interruptCodexTurn, postCodexApproval, postState, postToolResult } from "@/services/api/canvas-agent";
+import { acknowledgeCodexHistory, activateAgentClient, AgentApiError, connectCanvasBridge, disconnectCanvasBridge, discoverAgentConfig, fetchAgentJson, interruptCodexTurn, postCodexApproval, postState, postToolResult } from "@/services/api/canvas-agent";
 import { AgentChatTimeline, AgentTaskProgress, AgentUsageBar } from "./agent-chat";
 import { AgentChatComposer } from "./agent-chat-composer";
 import { AgentConnectView } from "./agent-connect-view";
@@ -175,12 +175,14 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
     const clearSkillSelection = useAgentSkillStore((state) => state.clearSelection);
     const skillCount = useAgentSkillStore((state) => state.skills.length);
     const messageCount = useAgentStore((state) => state.messages.length);
+    const canUndo = useAgentStore((state) => state.canvasContext?.canUndo ?? false);
     const canvasContextRef = useRef<AgentCanvasContext | null>(useAgentStore.getState().canvasContext);
     const confirmToolsRef = useRef(confirmTools);
     const pendingToolRef = useRef<AgentPendingToolCall | null>(null);
     const autoConnectRef = useRef(false);
     const connectedRef = useRef(false);
     const errorLoggedRef = useRef(false);
+    const executedToolCallsRef = useRef(new Set<string>());
     const attachmentUrlsRef = useRef(new Set<string>());
     const clientIdRef = useRef("");
     const [clientReady, setClientReady] = useState(false);
@@ -399,6 +401,10 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
                 pendingApprovals,
             });
             if (!headless) message.success(rt("localAgentConnected"));
+            connectCanvasBridge(endpoint, token, clientId, (toolCall) => {
+                if (!isCurrentConnection()) return;
+                void handleToolCall(endpoint, token, toolCall);
+            });
             void postState(endpoint, token, clientId, canvasContextRef.current?.snapshot || null);
             if (document.visibilityState === "visible" && document.hasFocus()) void activateAgentClient(endpoint, token, clientId);
             if (!busy && !nextThreadId && (!hello?.conversation || hello.conversation.status === "idle")) {
@@ -573,6 +579,7 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
         };
         return () => {
             disposed = true;
+            disconnectCanvasBridge();
             source.close();
             connectedRef.current = false;
             loadThreadsSequenceRef.current += 1;
@@ -791,6 +798,12 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
     };
 
     const handleToolCall = async (endpoint: string, token: string, payload: AgentPendingToolCall) => {
+        if (executedToolCallsRef.current.has(payload.requestId)) return;
+        executedToolCallsRef.current.add(payload.requestId);
+        if (executedToolCallsRef.current.size > 200) {
+            const oldest = executedToolCallsRef.current.values().next().value;
+            if (oldest) executedToolCallsRef.current.delete(oldest);
+        }
         if (confirmToolsRef.current && isCanvasWriteTool(payload.name)) {
             if (pendingToolRef.current) {
                 await postToolResult(endpoint, token, clientIdRef.current, { requestId: payload.requestId, error: rt("pendingCanvasTool") });
@@ -805,20 +818,24 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
     };
 
     const runToolCall = async (endpoint: string, token: string, payload: AgentPendingToolCall) => {
+        const startTime = Date.now();
         if (isSiteTool(payload.name)) {
             try {
                 addEventLog(toolName(payload.name), payload, payload);
                 const result = await runSiteTool(payload.name, payload.input || {}, navigate, { canvasSnapshot: canvasContextRef.current?.snapshot || null });
+                const durationMs = Date.now() - startTime;
                 await postToolResult(endpoint, token, clientIdRef.current, { requestId: payload.requestId, result });
-                addEventLog(rt("toolCompleted", { tool: toolName(payload.name) }), result, result);
+                addEventLog(`${rt("toolCompleted", { tool: toolName(payload.name) })} (${durationMs}ms)`, result, { ...payload, result, durationMs });
             } catch (error) {
+                const durationMs = Date.now() - startTime;
                 const message = error instanceof Error ? error.message : rt("toolExecutionFailed");
                 await postToolResult(endpoint, token, clientIdRef.current, { requestId: payload.requestId, error: message });
+                addEventLog(`${toolName(payload.name)} 失败 (${durationMs}ms)`, { error: message }, { ...payload, error: message, durationMs });
             }
             return;
         }
         try {
-            const input: { ops?: CanvasAgentOp[]; path?: string } = payload.input || {};
+            const input: { ops?: CanvasAgentOp[]; path?: string; nodes?: unknown } = payload.input || {};
             addEventLog(toolName(payload.name), payload, payload);
             let result: unknown;
             let appliedOps = input.ops || [];
@@ -842,11 +859,25 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
                 if (!snapshot) throw new Error(rt("openCanvasFirst"));
                 result = snapshot;
             }
+            const durationMs = Date.now() - startTime;
             await postToolResult(endpoint, token, clientIdRef.current, { requestId: payload.requestId, result });
-            addEventLog(rt("toolCompleted", { tool: toolName(payload.name) }), result, result);
+            addEventLog(`${toolName(payload.name)} 完成 (${durationMs}ms)`, result, { ...payload, result, durationMs });
         } catch (error) {
+            const durationMs = Date.now() - startTime;
             const message = error instanceof Error ? error.message : rt("canvasOperationFailed");
             await postToolResult(endpoint, token, clientIdRef.current, { requestId: payload.requestId, error: message });
+            addEventLog(`${toolName(payload.name)} 失败 (${durationMs}ms)`, { error: message }, { ...payload, error: message, durationMs });
+        }
+    };
+
+    const handleUndoAgentOps = () => {
+        const context = useAgentStore.getState().canvasContext;
+        if (!context?.canUndo) return;
+        const result = context.undoOps();
+        if (result) {
+            void postState(endpoint, token, clientIdRef.current, result);
+            message.success("已撤销外部 Agent 最近的画布操作");
+            addEventLog("撤销外部 Agent 画布操作", result, result);
         }
     };
 
@@ -1357,6 +1388,17 @@ export function LocalAgentPanel({ embedded, headless, autoConnect }: { embedded?
                 }
             />
 
+            {canUndo ? (
+                <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs transition-colors bg-amber-500/10 text-amber-900 dark:text-amber-200" style={{ borderColor: theme.node.stroke }}>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                        <Undo2 className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <span className="truncate font-medium">外部 Agent 已更新画布</span>
+                    </div>
+                    <Button size="small" type="text" className="!h-6 !px-2 text-xs font-medium text-amber-700 dark:text-amber-300 hover:!bg-amber-500/20" onClick={handleUndoAgentOps}>
+                        撤销修改
+                    </Button>
+                </div>
+            ) : null}
             {activeTab === "setup" ? (
                 <AgentConnectView
                     theme={theme}

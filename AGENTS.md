@@ -56,6 +56,14 @@
 - 画布内的操作按钮（如面板里的「添加」「导出」「选择」等）默认用扁平无底色样式：透明背景、仅 `hover:bg-black/5 dark:hover:bg-white/10` 轻微反馈，靠图标+文字表达，不要用 `theme.toolbar.activeBg`（`#e7e5df`/`#3a3631`）或 `theme.node.fill` 之类的灰色作为按钮填充底色。灰色 `activeBg` 只允许用于「选中态」等需要表达状态的高亮，不要当普通装饰底色。
 - 图片节点尺寸逻辑要尊重原始比例，除非功能明确要求自由变形。
 - 批量生成、多图展示、助手面板等画布交互要尽量简洁，不要占用过多画布空间。
+## MCP 与 Agent 规范
+
+- 画布外部控制统一基于标准 Model Context Protocol (MCP) 协议，优先通过外部 Agent（Cursor、Claude Desktop、Claude Code、Cline 等）调用，不再为特定模型私有协议深度绑定。
+- 面向外部 Agent 的工具集必须支持分层模式：默认高频场景推荐使用 `--core` 精简核心工具集（10 个高频原子工具），避免工具过多导致大模型上下文膨胀；全量扩展工具仅在明确需要时开放。
+- 画布上下文读取优先通过 MCP Resources（`canvas://current/state` 和 `canvas://current/selection`）直供，避免外部模型每次为获取状态额外发起一轮消耗上下文的 tool call。
+- 画布写操作必须保持原子化与 Undo 保护：外部 Agent 执行批量增删改（`canvas_apply_ops` 等）时，前端必须记录前置快照并提供面板一键撤销（Undo），撤销后需将最新状态同步回 Agent 内存缓存。
+- 前端与本地 Canvas Agent 之间通信优先使用全双工 WebSocket 长连接（`/canvas-bridge`），保持毫秒级工具派发与状态同步；SSE 与 HTTP 接口作为网络断开时的平滑降级兜底。
+
 
 ## 文档规范
 

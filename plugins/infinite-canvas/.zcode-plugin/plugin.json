@@ -7,14 +7,14 @@
     "url": "https://canvas.best/"
   },
   "homepage": "https://canvas.best/",
-  "repository": "https://github.com/basketikun/infinite-canvas",
+  "repository": "https://github.com/Jaylor-Wang/Awesome-Canvas",
   "license": "MIT",
   "keywords": ["infinite-canvas", "canvas", "mcp", "agent"],
   "skills": "skills",
   "mcpServers": {
     "infinite-canvas": {
       "command": "npx",
-      "args": ["-y", "@basketikun/canvas-agent@latest", "mcp"]
+      "args": ["-y", "@jaylor-wang/canvas-agent@latest", "mcp"]
     }
   }
 }

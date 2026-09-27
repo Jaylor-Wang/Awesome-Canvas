@@ -1,11 +1,11 @@
-# Infinite Canvas Agent
+# Infinite Canvas MCP & Agent
 
-本地 Canvas Agent 用来连接画布网页和用户电脑上的 Codex / Claude Code。本地开发时优先连接 `http://localhost:3000`，不需要先使用线上站点。
+Infinite Canvas 支持标准 Model Context Protocol (MCP) 协议。本地启动网关后，任何外部 Agent（如 Cursor、Claude Desktop、Claude Code、Cline、Windsurf 等）均可直接、高效、低延迟地操作与控制画布。
 
-## 启动
+前端网页通过轻量化全双工 WebSocket 网关（`/canvas-bridge`）直连，工具调用端到端往返耗时低至毫秒级（约 2~10ms），并提供完整的 Undo/Redo 安全撤销保障。
 
 ```bash
-npx -y @basketikun/canvas-agent@latest
+npx -y @jaylor-wang/canvas-agent@latest
 ```
 
 带上 `@latest` 是因为 npx 会缓存已下载的版本，不加就可能一直运行旧版本。
@@ -13,7 +13,7 @@ npx -y @basketikun/canvas-agent@latest
 需要排查连接、线程、Codex app-server 或工具调用问题时，可开启 Debug 模式：
 
 ```bash
-npx -y @basketikun/canvas-agent@latest --debug
+npx -y @jaylor-wang/canvas-agent@latest --debug
 ```
 
 Debug 日志会以 `[DEBUG][HH:mm:ss]` 等传统格式输出到终端，并按启动日期保存到 `~/.infinite-canvas/logs/canvas-agent-YYYY-MM-DD.log`。终端日志带级别颜色，文件日志为纯文本；日志包含 HTTP、SSE、线程、turn、Codex app-server 和工具调用事件，token 与图片 Data URL 会自动隐藏。
@@ -42,7 +42,7 @@ Canvas Agent 默认只监听 `127.0.0.1`。网页第一次带正确 token 连接
 
 ## 发布
 
-`canvas-agent` 使用自己的 `package.json` 版本号，不跟仓库根目录 `VERSION` 绑定。推送到 `main` 后，GitHub Actions 会检查 npm 上是否已经存在当前包版本；不存在时才发布 `@basketikun/canvas-agent`。
+`canvas-agent` 使用自己的 `package.json` 版本号，不跟仓库根目录 `VERSION` 绑定。推送到 `main` 后，GitHub Actions 会检查 npm 上是否已经存在当前包版本；不存在时才发布 `@jaylor-wang/canvas-agent`。
 
 发布前需要在 GitHub 仓库 Secrets 中配置 `NPM_TOKEN`。
 
@@ -50,7 +50,7 @@ Canvas Agent 默认只监听 `127.0.0.1`。网页第一次带正确 token 连接
 
 如果希望 Codex 终端能直接操作画布，需要先把 Canvas Agent 注册成 Codex MCP。
 
-直接运行 `npx -y @basketikun/canvas-agent@latest` 只启动本地 Agent 服务，不会安装 MCP，也不会增加 Codex 工具上下文。只有安装 Codex app 插件，或手动执行 `codex mcp add` 后，`infinite-canvas` 工具才会进入 Codex 上下文；由于工具较多，不使用时建议移除。
+直接运行 `npx -y @jaylor-wang/canvas-agent@latest` 只启动本地 Agent 服务，不会安装 MCP，也不会增加 Codex 工具上下文。只有安装 Codex app 插件，或手动执行 `codex mcp add` 后，`infinite-canvas` 工具才会进入 Codex 上下文；由于工具较多，不使用时建议移除。
 
 通过插件安装时移除插件：
 
@@ -79,7 +79,7 @@ codex plugin add infinite-canvas@infinite-canvas-local
 插件默认通过 npm 启动 MCP；这个命令只提供 MCP 工具，不会把 MCP 写入全局配置，也不会在退出时自动卸载：
 
 ```bash
-npx -y @basketikun/canvas-agent@latest mcp
+npx -y @jaylor-wang/canvas-agent@latest mcp
 ```
 
 使用时可以直接在 Codex 里说“打开 Infinite Canvas”，插件会启动本地 Agent，读取 Local URL 和 Connect token，然后在右侧打开 `https://canvas.best/` 并自动新建、连接画布；只有明确要求使用本地项目时才会启动本地前端。
@@ -87,7 +87,7 @@ npx -y @basketikun/canvas-agent@latest mcp
 Canvas Agent 启动后，给 Codex 添加 MCP：
 
 ```bash
-codex mcp add infinite-canvas -- npx -y @basketikun/canvas-agent@latest mcp
+codex mcp add infinite-canvas -- npx -y @jaylor-wang/canvas-agent@latest mcp
 ```
 
 本仓库开发时可以改成，实际使用建议替换为本机绝对路径：
@@ -103,7 +103,7 @@ Canvas Agent 源码使用 TypeScript 编写，MCP 协议层使用官方 `@modelc
 ```toml
 [mcp_servers.infinite-canvas]
 command = "npx"
-args = ["-y", "@basketikun/canvas-agent@latest", "mcp"]
+args = ["-y", "@jaylor-wang/canvas-agent@latest", "mcp"]
 default_tools_approval_mode = "approve"
 ```
 
@@ -140,20 +140,62 @@ default_tools_approval_mode = "approve"
 
 侧边栏上传或粘贴的图片会先发到本机 Canvas Agent，再由 Canvas Agent 临时写入本机文件并作为 app-server `localImage` 输入传给 Codex；前端会提示附件体积，单次请求体限制为 30MB。
 
-## Claude Code
+## 外部 Agent (MCP) 接入配置
 
-Claude Code Adapter 代码暂时保留，但当前网页侧边栏只开放 Codex。后续开放 Claude 入口时，Canvas Agent 会调用本机 `claude -p --output-format stream-json` 并把流式 JSON 事件转发到侧边栏。
+外部 Agent 推荐使用 `--core` 精简核心工具集（10个高频操作），并配合标准 MCP Resources 读取画布，避免模型上下文臃肿。
 
-如果希望 Claude Code 也能操作画布，需要给 Claude Code 添加同一个 MCP。建议用 user scope，避免 Canvas Agent 从不同目录启动时找不到配置：
+### 1. Cursor
+在工作区 `.cursor/mcp.json` 或全局设置中配置：
 
-```bash
-claude mcp add --scope user --transport stdio infinite-canvas -- npx -y @basketikun/canvas-agent@latest mcp
+```json
+{
+  "mcpServers": {
+    "infinite-canvas": {
+      "command": "npx",
+      "args": ["-y", "@jaylor-wang/canvas-agent@latest", "mcp", "--core"]
+    }
+  }
+}
 ```
 
-本仓库开发时可以改成：
+### 2. Claude Desktop
+在 `claude_desktop_config.json` 中配置：
 
-```bash
-claude mcp add --scope user --transport stdio infinite-canvas -- node /path/to/infinite-canvas/canvas-agent/dist/index.js mcp
+```json
+{
+  "mcpServers": {
+    "infinite-canvas": {
+      "command": "npx",
+      "args": ["-y", "@jaylor-wang/canvas-agent@latest", "mcp", "--core"]
+    }
+  }
+}
 ```
 
-Canvas Agent 调用 Claude Code 时会默认带上 `--allowedTools mcp__infinite-canvas__*`，画布写操作仍由网页侧边栏确认。
+### 3. Claude Code CLI
+直接运行命令行一键添加用户级 MCP：
+
+```bash
+claude mcp add --scope user --transport stdio infinite-canvas -- npx -y @jaylor-wang/canvas-agent@latest mcp --core
+```
+
+### 4. Cline / Roo-Code / Windsurf
+在对应插件的 MCP 配置文件中加入：
+
+```json
+{
+  "mcpServers": {
+    "infinite-canvas": {
+      "command": "npx",
+      "args": ["-y", "@jaylor-wang/canvas-agent@latest", "mcp", "--core"]
+    }
+  }
+}
+```
+
+### MCP Resources 说明
+外部 Agent 可直接通过以下资源 URI 读取实时画布上下文：
+- `canvas://current/state`：获取画布全部节点（ID、文本、位置、尺寸）、连线与视口信息。
+- `canvas://current/selection`：获取当前用户选中的节点列表。
+
+外部 Agent 每次执行修改后，画布前端均会自动保留 Undo 快照，面板顶部会显示「外部 Agent 已更新画布」撤销条，支持一键撤销。

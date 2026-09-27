@@ -1,0 +1,133 @@
+---
+title: Standard MCP Architecture & External Agent Control Plan
+description: Survey existing canvas tool assets, transport layer architecture, and plan a 3-phase convergence into standard Model Context Protocol (MCP) for high-performance external agent control.
+---
+
+# Standard MCP Architecture & External Agent Control Plan
+
+This document analyzes the built-in Agent architecture in Awesome Canvas, categorizes the existing tool assets, identifies communication bottlenecks, and details a three-phase blueprint for standardizing the control plane using the **Model Context Protocol (MCP)**. This enables mainstream external agents (e.g. Cursor, Claude Desktop, Cline, Windsurf, Zed, or custom agent runners) to control the canvas with high efficiency and low latency.
+
+---
+
+## 1. Background & Current Architecture
+
+### 1.1 Current Architecture
+The current "built-in agent" is a multi-tier, multi-protocol system:
+
+```txt
+┌─────────────────────────────────────────────────────────────┐
+│  Browser UI (Web React UI)                                  │
+│  - Agent Panel (local-agent-panel.tsx)                       │
+│  - Canvas Bridge (use-agent-bridge.ts & canvas-agent-ops.ts)│
+└─────────────────────────┬──▲────────────────────────────────┘
+           HTTP /events   │  │ SSE pushes tool_call / codex events
+           REST postState ▼  │ Response to /canvas/result
+┌─────────────────────────┴──┴────────────────────────────────┐
+│  Local Daemon (canvas-agent: Node.js package, port 17371)   │
+│  - HTTP Server (server/http.ts)                             │
+│  - Session & State Management (canvas/session.ts)           │
+└─────────────────────────┬──▲────────────────────────────────┘
+      spawn stdio / JSON-RPC│  │ Inference events / tool calls
+                          ▼  │
+┌─────────────────────────┴──┴────────────────────────────────┐
+│  Underlying Engine: OpenAI Codex CLI (codex app-server)     │
+│  - Child process spawned via @openai/codex                  │
+│  - Injects infinite-canvas MCP dynamically                  │
+└─────────────────────────┬──▲────────────────────────────────┘
+                          │  │ stdio MCP
+                          ▼  │
+┌─────────────────────────┴──┴────────────────────────────────┐
+│  Subprocess: canvas-agent mcp (server/mcp.ts)               │
+│  - Acts as MCP Server, proxies back via HTTP POST to 17371  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 1.2 Core Bottlenecks
+1. **Excessive Layering & Latency**: A single tool call traverses 4 processes and 3 protocols (JSON-RPC, stdio MCP, HTTP/SSE). Round-trip latency is 300ms ~ 800ms.
+2. **Deep Tight Coupling to Codex**: Over 60% of code in `canvas-agent` is dedicated to managing Codex app-server processes, turns, thread reconciliation, and skill drafting.
+3. **External Agents are Second-Class Citizens**: The current `canvas-agent mcp` is just a forwarder to the local HTTP daemon rather than a standalone, high-performance MCP server.
+
+---
+
+## 2. Core Analysis
+
+### 2.1 Tool Inventory (35 Tools)
+
+| Category | Tool Name | Execution Site | Write Ops? | Description |
+| :--- | :--- | :--- | :---: | :--- |
+| **State Perception (3)** | `canvas_get_state` | Server Memory | No | Read nodes, connections, selection, and viewport (with content compression) |
+| | `canvas_get_selection` | Server Memory | No | Read selected nodes |
+| | `canvas_export_snapshot` | Server Memory | No | Full raw snapshot export |
+| **Canvas Operations (12)** | `canvas_apply_ops` | Frontend Browser | **Yes** | **Universal Engine**: batch `add_node`, `update_node`, `delete_node`, `connect_nodes`, etc. |
+| | `canvas_create_node` | Frontend Browser | **Yes** | Create any node (text, image, config, video, audio) |
+| | `canvas_create_text_node(s)`| Frontend Browser | **Yes** | Create text nodes |
+| | `canvas_create_config_node` | Frontend Browser | **Yes** | Create generation configuration nodes |
+| | `canvas_update_node(_text)` | Frontend Browser | **Yes** | Update node content or metadata |
+| | `canvas_move_nodes` | Frontend Browser | **Yes** | Move nodes by absolute or relative delta |
+| | `canvas_resize_node` | Frontend Browser | **Yes** | Resize nodes |
+| | `canvas_delete_nodes` | Frontend Browser | **Yes** | Delete nodes & associated connections |
+| | `canvas_connect_nodes` | Frontend Browser | **Yes** | Connect node ports |
+| | `canvas_select_nodes` | Frontend Browser | **Yes** | Highlight selection in frontend |
+| | `canvas_set_viewport` | Frontend Browser | **Yes** | Update viewport zoom (k) and center (x, y) |
+| **Generation Workflows (7)**| `canvas_create_generation_flow`| Frontend Browser | **Yes** | Orchestrate prompt + config + connection + autoRun |
+| | `canvas_create_image_prompt_flow` | Frontend Browser | **Yes** | Dedicated image generation flow |
+| | `canvas_generate_image/video/...` | Frontend Browser | **Yes** | Direct creation + trigger media generation |
+| | `canvas_run_generation` | Frontend Browser | **Yes** | Trigger generation on existing nodes |
+| | `generation_get_status` | Frontend Browser | No | Query generation task status |
+| **Site & Assets (10)** | `site_navigate` | Frontend Browser | **Yes** | Navigate between projects & workbenches |
+| | `canvas_list_projects` | Frontend Browser | No | List projects stored in local storage |
+| | `workbench_image_*` | Frontend Browser | **Yes** | Inspect/trigger image generation workbench |
+| | `workbench_video_*` | Frontend Browser | **Yes** | Inspect/trigger video generation workbench |
+| | `prompts_search` | Frontend Browser | No | Search local/remote prompt libraries |
+| | `assets_list / assets_add` | Frontend Browser | **Yes** | Read or add assets to user asset store |
+
+### 2.2 Tool Tiering for External Agents
+To avoid context window bloat and agent confusion:
+- **Core Mode (Default, 10 Tools)**: `canvas_get_state`, `canvas_apply_ops`, `canvas_create_generation_flow`, `canvas_run_generation`, `generation_get_status`, `canvas_list_projects`, `site_navigate`, `prompts_search`, `assets_list`, `assets_add`.
+- **Extended Mode (All 35 Tools)**: Activated via `--full-tools` flag.
+- **MCP Resources**: Expose `canvas://current/state` for automatic context injection without explicit tool calls.
+
+### 2.3 Target Transport Architecture (Full-Duplex WebSocket)
+
+```txt
+[External Agent / MCP Client] (Cursor / Claude Desktop / Cline / Windsurf)
+                       │
+                       │ ① Standard MCP Protocol (stdio or Streamable HTTP)
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│              Awesome Canvas MCP Server                      │
+│  - MCP Protocol Engine (tools, resources, prompts)          │
+│  - In-Memory Canvas State Cache (< 1ms read)                │
+│  - Integrated WebSocket Bridge (ws://127.0.0.1:17371)       │
+└──────────────────────────────┬──────────────────────────────┘
+                               │
+                               │ ② Full-Duplex WebSocket
+                               │    - Millisecond tool dispatch
+                               │    - Instant frame ACK
+                               ▼
+┌─────────────────────────────────────────────────────────────┐
+│                 Browser (Canvas Web UI)                     │
+│  - useMcpBridge single persistent connection                │
+│  - Debounced state sync to Server cache                     │
+│  - Atomic applyCanvasAgentOps with Undo/Redo snapshot       │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 3. Three-Phase Roadmap
+
+### Phase 1: Protocol & Tool Convergence (Core MCP Server)
+- Build on `@modelcontextprotocol/sdk` as the single protocol foundation.
+- Implement tiered tool registration and `canvas://state` resource.
+- Decouple session management from Codex threads and turns.
+
+### Phase 2: Transport Bridge Refactor (Lightweight WebSocket Gateway)
+- Embed a lightweight WebSocket server inside the MCP server.
+- Create `useMcpBridge` in the React frontend, replacing SSE and HTTP POST polling.
+- Ensure 10~25ms end-to-end tool execution and atomic undo/redo safety.
+
+### Phase 3: Decoupling & UI Modernization (MCP Inspector)
+- Remove `@openai/codex` and legacy subprocess adapters.
+- Transform the frontend sidebar into a transparent **MCP Inspector**: live activity stream, connection status indicator, and approval mode toggle.
+- Provide one-click setup snippets for Cursor, Claude Desktop, and Cline.

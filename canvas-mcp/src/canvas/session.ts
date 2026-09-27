@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { ServerResponse } from "node:http";
-
+import type { WebSocket } from "ws";
 import type { AgentAttachment } from "../agent/types.js";
 import { logger } from "../utils/logger.js";
 import { buildCanvasToolRequest, fitAttachmentNodeSize } from "./operations.js";
@@ -41,6 +41,7 @@ const SITE_TOOLS = new Set<ToolName>([
 /** 管理网页画布连接、状态、附件和工具请求。 */
 export class CanvasSession {
     private clients = new Map<string, ServerResponse>();
+    private wsClients = new Map<string, WebSocket>();
     private clientFocusOrder = new Map<string, number>();
     private pending = new Map<string, PendingRequest>();
     private pendingApprovals = new Map<string, Record<string, unknown>>();
@@ -69,17 +70,24 @@ export class CanvasSession {
 
     /** 获取当前目标网页的画布状态。 */
     private get canvasState() {
-        return this.clients.has(this.targetClientId) ? this.canvasStates.get(this.targetClientId) || null : null;
+        const targetId = this.targetClientId;
+        const isConnected = this.hasClient(targetId);
+        return isConnected ? this.canvasStates.get(targetId) || null : null;
+    }
+
+    /** 获取当前是否已有连接的网页（SSE 或 WebSocket）。 */
+    private get hasConnectedClients() {
+        return this.clients.size > 0 || this.wsClients.size > 0;
     }
 
     /** 获取当前 turn 绑定或最近激活的网页客户端。 */
     private get targetClientId() {
-        return this.boundClientId || this.activeClientId;
+        return this.boundClientId || this.activeClientId || this.wsClients.keys().next().value || "";
     }
 
     /** 返回 Canvas Agent 当前连接状态。 */
     health() {
-        return { ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, hasCanvas: Boolean(this.canvasState), clients: this.clients.size, codexBusy: this.codexState.busy, conversation: this.conversationStateSnapshot };
+        return { ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, hasCanvas: Boolean(this.canvasState), clients: this.clients.size + this.wsClients.size, wsClients: this.wsClients.size, codexBusy: this.codexState.busy, conversation: this.conversationStateSnapshot };
     }
 
     /** 返回 Codex 是否正在执行任务。 */
@@ -190,9 +198,57 @@ export class CanvasSession {
 
     /** 判断网页客户端是否仍连接到当前 Agent。 */
     hasClient(clientId: string) {
-        return this.clients.has(clientId);
+        return this.clients.has(clientId) || this.wsClients.has(clientId);
     }
 
+    /** 注册新的 WebSocket 客户端。 */
+    registerWsClient(clientId: string, ws: WebSocket) {
+        this.wsClients.set(clientId, ws);
+        if (!this.activeClientId) this.activeClientId = clientId;
+        logger.info("WebSocket client registered", { clientId });
+        ws.send(JSON.stringify({ action: "connected", clientId, version: AGENT_PROTOCOL_VERSION }));
+    }
+
+    /** 注销 WebSocket 客户端。 */
+    unregisterWsClient(clientId: string) {
+        this.wsClients.delete(clientId);
+        this.canvasStates.delete(clientId);
+        this.pending.forEach((item, requestId) => {
+            if (item.clientId !== clientId) return;
+            this.pending.delete(requestId);
+            item.reject(new Error("请求页面已断开"));
+        });
+        if (this.activeClientId === clientId) {
+            this.activeClientId = [...this.wsClients.keys()][0] || [...this.clients.keys()][0] || "";
+        }
+        logger.info("WebSocket client unregistered", { clientId });
+    }
+
+    /** 处理来自 WebSocket 客户端的消息。 */
+    handleWsMessage(clientId: string, rawData: string | Buffer) {
+        try {
+            const data = JSON.parse(rawData.toString()) as Record<string, unknown>;
+            if (data.action === "ping") {
+                const ws = this.wsClients.get(clientId);
+                if (ws && ws.readyState === 1) ws.send(JSON.stringify({ action: "pong", time: Date.now() }));
+                return;
+            }
+            if (data.action === "state_sync" && data.snapshot) {
+                this.updateState(data.snapshot, clientId);
+                return;
+            }
+            if (data.action === "tool_result") {
+                this.resolveResult(clientId, {
+                    requestId: String(data.requestId || ""),
+                    result: data.result,
+                    error: data.ok === false ? String(data.error || "tool failed") : undefined,
+                });
+                return;
+            }
+        } catch (error) {
+            logger.warn("Invalid WebSocket message from client", { clientId, error });
+        }
+    }
     /** 读取指定网页上报的画布，避免提炼时受最近焦点或其他标签页影响。 */
     canvasStateForClient(clientId: string) {
         return this.clients.has(clientId) ? this.canvasStates.get(clientId) || null : null;
@@ -308,7 +364,7 @@ export class CanvasSession {
     /** 保存指定网页上报的最新画布快照。 */
     updateState(body: unknown, clientId?: string) {
         const targetClientId = clientId || this.activeClientId;
-        if (!targetClientId || !this.clients.has(targetClientId)) return;
+        if (!targetClientId || !this.hasClient(targetClientId)) return;
         const state = { ...((body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>), clientId: targetClientId } as CanvasSnapshot;
         this.canvasStates.set(targetClientId, state);
         logger.debug("Canvas state updated", { clientId: targetClientId, nodes: state.nodes?.length || 0, connections: state.connections?.length || 0 });
@@ -316,7 +372,7 @@ export class CanvasSession {
 
     /** 将指定网页设为最近激活的工具目标。 */
     activateClient(clientId: string) {
-        if (!this.clients.has(clientId)) throw new Error("当前网页未连接");
+        if (!this.hasClient(clientId)) throw new Error("当前网页未连接");
         this.activeClientId = clientId;
         this.clientFocusOrder.set(clientId, ++this.focusSequence);
         logger.debug("Canvas client activated", { clientId });
@@ -442,18 +498,18 @@ export class CanvasSession {
         logger.info("MCP tool called", { name, input: rawInput, targetClientId: this.targetClientId });
         const input = parseToolInput(name, rawInput) as Record<string, unknown>;
         if (SITE_TOOLS.has(name)) {
-            if (!this.clients.size) throw new Error("当前没有已连接网页");
+            if (!this.hasConnectedClients) throw new Error("当前没有已连接网页");
             return await this.requestCanvasTool(name, input);
         }
         const readTool = ["canvas_get_state", "canvas_get_selection", "canvas_export_snapshot"].includes(name);
-        if (readTool && (!this.clients.size || !this.canvasState)) throw new Error("当前没有已连接画布");
+        if (readTool && (!this.hasConnectedClients || !this.canvasState)) throw new Error("当前没有已连接画布");
         if (name === "canvas_get_state" || name === "canvas_export_snapshot") return compactCanvasState(this.canvasState);
         if (name === "canvas_get_selection") {
             const ids = new Set(this.canvasState?.selectedNodeIds || []);
             return { nodes: (this.canvasState?.nodes || []).filter((node) => ids.has(node.id)).map(compactNode) };
         }
         if (name === "canvas_create_attachment_nodes") return await this.createAttachmentNodes(input as { attachmentIds: string[]; x?: number; y?: number; gap?: number; direction?: "row" | "column" });
-        if (!this.clients.size) throw new Error("当前没有已连接画布");
+        if (!this.hasConnectedClients) throw new Error("当前没有已连接画布");
         const request = buildCanvasToolRequest(name, input, this.canvasState);
         return await this.requestCanvasTool(request.name, request.input);
     }
@@ -461,7 +517,7 @@ export class CanvasSession {
     /** 将当前 turn 的附件转换为画布图片节点。 */
     private async createAttachmentNodes(input: { attachmentIds: string[]; x?: number; y?: number; gap?: number; direction?: "row" | "column" }) {
         const clientId = this.targetClientId;
-        if (!this.clients.has(clientId)) throw new Error("当前没有已连接画布");
+        if (!this.hasClient(clientId)) throw new Error("当前没有已连接画布");
         const attachments = input.attachmentIds.map((id) => this.getTurnAttachment(clientId, id));
         const x = Number(input.x ?? nextCanvasX(this.canvasState));
         const y = Number(input.y ?? 0);
@@ -489,18 +545,41 @@ export class CanvasSession {
     private async requestCanvasTool(name: ToolName, input: Record<string, unknown>) {
         const requestId = crypto.randomUUID();
         const clientId = this.targetClientId;
-        const client = this.clients.get(clientId);
-        if (!client) throw new Error("当前没有已连接画布");
-        sendEvent(client, "tool_call", { requestId, name, input });
-        logger.debug("Canvas tool request sent", { requestId, name, input, clientId });
-        return await new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-                this.pending.delete(requestId);
-                logger.warn("Canvas tool request timed out", { requestId, name, clientId });
-                reject(new Error("画布操作超时"));
-            }, 30000);
-            this.pending.set(requestId, { clientId, resolve: (value) => (clearTimeout(timer), resolve(value)), reject: (error) => (clearTimeout(timer), reject(error)) });
+        const wsClient = this.wsClients.get(clientId) || (this.wsClients.size > 0 ? this.wsClients.values().next().value : null);
+        const sseClient = this.clients.get(clientId);
+        if (!wsClient && !sseClient) throw new Error("当前没有已连接画布");
+        if (wsClient && wsClient.readyState === 1) {
+            wsClient.send(JSON.stringify({ action: "tool_call", requestId, name, input }));
+            logger.debug("Canvas tool request sent via WebSocket", { requestId, name, input, clientId });
+        } else if (sseClient) {
+            sendEvent(sseClient, "tool_call", { requestId, name, input });
+            logger.debug("Canvas tool request sent via SSE", { requestId, name, input, clientId });
+        } else {
+            throw new Error("当前画布连接不可用");
+        }
+        let resolve!: (value: unknown) => void;
+        let reject!: (error: Error) => void;
+        const promise = new Promise<unknown>((res, rej) => {
+            resolve = res;
+            reject = rej;
         });
+        const timer = setTimeout(() => {
+            this.pending.delete(requestId);
+            logger.warn("Canvas tool request timed out", { requestId, name, clientId });
+            reject(new Error("画布操作超时"));
+        }, 30000);
+        this.pending.set(requestId, {
+            clientId,
+            resolve: (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            reject: (error) => {
+                clearTimeout(timer);
+                reject(error);
+            },
+        });
+        return await promise;
     }
 }
 

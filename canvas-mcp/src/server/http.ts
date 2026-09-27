@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
-
+import { WebSocketServer } from "ws";
 import { runClaudeTurn } from "../agent/claude.js";
 import { archiveCodexThread, CodexSkillLookupError, configureCodexSkill, generateCodexSkillDraft, interruptCodexTurn, isRecoverableThreadError, listCodexModels, listCodexSkills, listCodexThreads, readCodexThread, resolveCodexApproval, resolveCodexSkill, resumeCodexThread, runCodexTurn, startCodexThread, summarizeCodexThread } from "../agent/codex.js";
 import type { CodexReasoningEffort, CodexSkillSelector } from "../agent/codex-protocol.js";
@@ -170,6 +170,8 @@ export function startHttpServer() {
         res.type(path.extname(filePath)).send(await readFile(filePath));
     }));
     app.post("/api/tools", route(async (req, res) => res.json({ ok: true, result: await session.callTool(req.body?.name, req.body?.input || {}) })));
+    app.get("/api/resources/state", route(async (_req, res) => res.json({ ok: true, result: await session.callTool("canvas_get_state", {}) })));
+    app.get("/api/resources/selection", route(async (_req, res) => res.json({ ok: true, result: await session.callTool("canvas_get_selection", {}) })));
     app.get("/agent/codex/workspace", (_req, res) => {
         const workspace = ensureSiteWorkspace(config);
         res.json({ ok: true, workspace, conversation: session.conversationStateSnapshot });
@@ -431,14 +433,17 @@ export function startHttpServer() {
         res.status(500).json({ ok: false, error: error.message });
     });
 
-    app.listen(port, "127.0.0.1", () => {
-        console.log("Infinite Canvas Agent");
+    const httpServer = app.listen(port, "127.0.0.1", () => {
+        console.log("Infinite Canvas MCP Gateway");
         checkVersions();
-        console.log(`Local URL: ${config.url}`);
-        console.log(`Connect token: ${config.token}`);
-        console.log("Codex MCP is not installed by this command.");
-        console.log("Optional MCP add: codex mcp add infinite-canvas -- npx -y @basketikun/canvas-agent@latest mcp");
-        console.log("Remove manually added MCP: codex mcp remove infinite-canvas");
+        console.log(`Local Gateway: ${config.url} (WebSocket: ws://127.0.0.1:${port}/canvas-bridge)`);
+        console.log(`Connect Token: ${config.token}`);
+        console.log("--- External Agent MCP Configuration ---");
+        console.log("Command: npx -y @jaylor-wang/canvas-agent@latest mcp --core");
+        console.log("Claude Code: claude mcp add --scope user --transport stdio infinite-canvas -- npx -y @jaylor-wang/canvas-agent@latest mcp --core");
+        console.log("Cursor / Cline / Windsurf: add MCP server with args [\"-y\", \"@jaylor-wang/canvas-agent@latest\", \"mcp\", \"--core\"]");
+        console.log("MCP Resources: canvas://current/state , canvas://current/selection");
+        console.log("-----------------------------------------");
         if (logger.enabled) console.log(`Debug log: ${logger.filePath}`);
         logger.info("Canvas Agent started", { url: config.url, workspace: ensureSiteWorkspace(config).workspacePath, debugLog: logger.filePath });
         const activeThreadId = initialWorkspace.activeThreadId || "";
@@ -450,6 +455,24 @@ export function startHttpServer() {
                 await prepareDraftThread("", "request");
             }).finally(() => session.endCodexMutation()).catch(() => undefined);
         }
+    });
+
+    const wss = new WebSocketServer({ server: httpServer, path: "/canvas-bridge" });
+    wss.on("connection", (ws, req) => {
+        const url = new URL(req.url || "/", config.url);
+        const token = url.searchParams.get("token") || String(req.headers["x-canvas-agent-token"] || "");
+        if (token !== config.token) {
+            ws.close(4401, "invalid token");
+            return;
+        }
+        const clientId = url.searchParams.get("clientId") || crypto.randomUUID();
+        session.registerWsClient(clientId, ws);
+        ws.on("message", (data) => session.handleWsMessage(clientId, data as Buffer));
+        ws.on("close", () => session.unregisterWsClient(clientId));
+        ws.on("error", (error) => {
+            logger.warn("WebSocket client error", { clientId, error });
+            session.unregisterWsClient(clientId);
+        });
     });
 }
 

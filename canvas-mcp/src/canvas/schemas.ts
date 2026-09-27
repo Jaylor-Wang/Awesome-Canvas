@@ -45,6 +45,42 @@ export const toolNames = [
 ] as const;
 export type ToolName = (typeof toolNames)[number];
 
+/** 外部 Agent 核心推荐工具集（精简高频，避免上下文膨胀）。 */
+export const coreToolNames = [
+    "canvas_get_state",
+    "canvas_apply_ops",
+    "canvas_create_generation_flow",
+    "canvas_run_generation",
+    "generation_get_status",
+    "canvas_list_projects",
+    "site_navigate",
+    "prompts_search",
+    "assets_list",
+    "assets_add",
+] as const;
+export type CoreToolName = (typeof coreToolNames)[number];
+
+/** 判断工具名称是否属于核心工具集。 */
+export function isCoreToolName(name: unknown): name is CoreToolName {
+    return typeof name === "string" && coreToolNames.includes(name as CoreToolName);
+}
+
+/** 标准 MCP Resources 配置常量。 */
+export const MCP_RESOURCES = {
+    canvasState: {
+        uri: "canvas://current/state",
+        name: "current_canvas_state",
+        description: "当前网页打开的画布完整节点、连线与视口快照",
+        mimeType: "application/json",
+    },
+    canvasSelection: {
+        uri: "canvas://current/selection",
+        name: "current_canvas_selection",
+        description: "当前画布中被用户选中的节点列表",
+        mimeType: "application/json",
+    },
+} as const;
+
 export const canvasOpSchema = z.discriminatedUnion("type", [
     z.object({ type: z.literal("add_node"), nodeType: nodeTypeSchema.optional(), id: z.string().optional(), title: z.string().optional(), x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(), position: positionSchema.optional(), metadata: recordSchema.optional() }).passthrough(),
     z.object({ type: z.literal("update_node"), id: z.string(), patch: recordSchema.optional(), metadata: recordSchema.optional() }).passthrough(),

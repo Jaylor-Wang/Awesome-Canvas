@@ -41,7 +41,71 @@ export type AgentSkillsResponse = { ok?: boolean; data?: AgentSkillSummary[]; er
 export type AgentSkillResponse = { ok?: boolean; data?: AgentSkillDetail };
 export type AgentSkillDraftResponse = { ok?: boolean; data?: AgentSkillDraft };
 
+type BridgeToolCallHandler = (call: { requestId: string; name: string; input: Record<string, unknown> }) => void;
+
+let activeBridgeSocket: WebSocket | null = null;
+let bridgeToolCallHandler: BridgeToolCallHandler | null = null;
+
+/** 建立前端到本地 Canvas Agent 的全双工 WebSocket 长连接。 */
+export function connectCanvasBridge(endpoint: string, token: string, clientId: string, onToolCall?: BridgeToolCallHandler) {
+    disconnectCanvasBridge();
+    bridgeToolCallHandler = onToolCall || null;
+    try {
+        const wsUrl = `${endpoint.replace(/^http/i, "ws")}/canvas-bridge?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`;
+        const ws = new WebSocket(wsUrl);
+        activeBridgeSocket = ws;
+        ws.onmessage = (event) => {
+            try {
+                const data = JSON.parse(String(event.data || "{}")) as { action?: string; requestId?: string; name?: string; input?: Record<string, unknown> };
+                if (data.action === "tool_call" && data.requestId && data.name) {
+                    bridgeToolCallHandler?.({ requestId: data.requestId, name: data.name, input: data.input || {} });
+                }
+            } catch {}
+        };
+        ws.onclose = () => {
+            if (activeBridgeSocket === ws) activeBridgeSocket = null;
+        };
+        ws.onerror = () => {
+            if (activeBridgeSocket === ws) activeBridgeSocket = null;
+        };
+    } catch {
+        activeBridgeSocket = null;
+    }
+}
+
+/** 断开 Canvas Bridge WebSocket 连接。 */
+export function disconnectCanvasBridge() {
+    if (activeBridgeSocket) {
+        try { activeBridgeSocket.close(); } catch {}
+        activeBridgeSocket = null;
+    }
+    bridgeToolCallHandler = null;
+}
+
+/** 通过 WebSocket 毫秒级上报画布快照。若未连接则返回 false。 */
+function sendBridgeState(snapshot: CanvasAgentSnapshot | null): boolean {
+    if (!activeBridgeSocket || activeBridgeSocket.readyState !== WebSocket.OPEN) return false;
+    try {
+        activeBridgeSocket.send(JSON.stringify({ action: "state_sync", snapshot }));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** 通过 WebSocket 毫秒级回传工具调用结果。若未连接则返回 false。 */
+function sendBridgeToolResult(requestId: string, result?: unknown, error?: string): boolean {
+    if (!activeBridgeSocket || activeBridgeSocket.readyState !== WebSocket.OPEN) return false;
+    try {
+        activeBridgeSocket.send(JSON.stringify({ action: "tool_result", requestId, ok: !error, result, error }));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 export async function postState(endpoint: string, token: string, clientId: string, snapshot: CanvasAgentSnapshot | null) {
+    if (sendBridgeState(snapshot)) return true;
     try {
         const response = await fetch(`${endpoint}/canvas/state?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`, {
             method: "POST",
@@ -61,6 +125,7 @@ export async function activateAgentClient(endpoint: string, token: string, clien
 }
 
 export async function postToolResult(endpoint: string, token: string, clientId: string, body: { requestId: string; result?: unknown; error?: string }) {
+    if (sendBridgeToolResult(body.requestId, body.result, body.error)) return;
     await fetchAgentJson(endpoint, token, `/canvas/result?clientId=${encodeURIComponent(clientId)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
