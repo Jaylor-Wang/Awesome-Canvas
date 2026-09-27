@@ -29,8 +29,7 @@ Awesome-Canvas/
 ├── web/            # 前端核心工作台 (React 19 + Vite 7 + Tailwind 4 + Zustand 5 + Ant Design 6)
 ├── canvas-mcp/     # 内置 MCP Server 与全双工 WebSocket 网关 (@modelcontextprotocol/sdk)
 ├── canvas-proxy/   # 可选本地网络跨域转发工具 (仅在第三方 API 限制 CORS 时按需使用)
-├── plugins/        # 动态节点插件系统与 TypeScript SDK
-└── docs/           # 项目与插件开发文档
+└── docs/           # 项目使用与架构文档
 
 ---
 
