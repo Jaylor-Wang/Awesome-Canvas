@@ -5,7 +5,7 @@ import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-refer
 import { randomId } from "@/lib/utils";
 import { resolveAgentMessageAssetUrl } from "@/services/api/canvas-agent";
 import { useAgentStore, type AgentAttachment, type AgentChatItem, type AgentEventLog, type AgentMessageAttachment, type AgentTokenUsage } from "@/stores/use-agent-store";
-import type { AgentChatAttachment } from "./agent-chat-message";
+export type AgentChatAttachment = { id: string; name: string; url: string };
 export const REASONING_PLACEHOLDER = i18n.t("agent.events.analyzing");
 
 export type AgentEventPayload = {
