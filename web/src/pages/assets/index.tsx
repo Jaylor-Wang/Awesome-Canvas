@@ -1,4 +1,4 @@
-import { Copy, Download, PencilLine, Search, Trash2, Upload } from "lucide-react";
+import { Copy, Download, FolderSync, PencilLine, Search, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { App, Button, Card, Drawer, Empty, Form, Image, Input, Modal, Pagination, Select, Space, Tag, Typography } from "antd";
 import { saveAs } from "file-saver";
@@ -10,6 +10,7 @@ import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob, getImagePreviewRevision, subscribeImagePreviews, uploadImage } from "@/services/image-storage";
 import { cn } from "@/lib/utils";
 import { assetCoverUrl, useAssetStore, type Asset, type AssetKind, type ImageAsset } from "@/stores/use-asset-store";
+import { useLocalDirectoryStore } from "@/stores/use-local-directory-store";
 import { exportAssets, readAssetPackage } from "./asset-transfer";
 
 type AssetFormValues = {
@@ -38,6 +39,14 @@ export default function AssetsPage() {
     const addAsset = useAssetStore((state) => state.addAsset);
     const updateAsset = useAssetStore((state) => state.updateAsset);
     const removeAsset = useAssetStore((state) => state.removeAsset);
+    const isDirSupported = useLocalDirectoryStore((state) => state.isSupported);
+    const isDirConnected = useLocalDirectoryStore((state) => state.isConnected);
+    const directoryName = useLocalDirectoryStore((state) => state.directoryName);
+    const isSyncing = useLocalDirectoryStore((state) => state.syncing);
+    const syncProgress = useLocalDirectoryStore((state) => state.syncProgress);
+    const bindDirectory = useLocalDirectoryStore((state) => state.bindDirectory);
+    const unbindDirectory = useLocalDirectoryStore((state) => state.unbindDirectory);
+    const syncAll = useLocalDirectoryStore((state) => state.syncAll);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState<AssetKind | "all">("all");
     const [page, setPage] = useState(1);
@@ -69,10 +78,13 @@ export default function AssetsPage() {
     }, [filteredAssets, page, pageSize]);
 
     useEffect(() => {
+        void useLocalDirectoryStore.getState().init();
+    }, []);
+
+    useEffect(() => {
         const maxPage = Math.max(1, Math.ceil(filteredAssets.length / pageSize));
         setPage((value) => Math.min(value, maxPage));
     }, [filteredAssets.length, pageSize]);
-
     const openCreate = () => {
         setEditingAsset(null);
         setImageDraft(null);
@@ -241,7 +253,54 @@ export default function AssetsPage() {
                                     ))}
                                 </div>
                             </div>
-                            <div className="flex flex-wrap gap-4">
+                            <div className="flex flex-wrap items-center gap-4">
+                                {isDirSupported ? (
+                                    isDirConnected ? (
+                                        <div className="flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/5 px-3 py-1 text-xs text-emerald-600 dark:border-emerald-500/30 dark:text-emerald-400">
+                                            <FolderSync className={cn("size-3.5", isSyncing && "animate-spin")} />
+                                            <span className="max-w-[120px] truncate font-medium" title={directoryName || "Assets"}>
+                                                {directoryName || "Assets"}
+                                            </span>
+                                            <span className="opacity-60">{isSyncing ? (syncProgress ? `${syncProgress.synced}/${syncProgress.total}` : "…") : t("assets.localDirConnected")}</span>
+                                            <button
+                                                type="button"
+                                                disabled={isSyncing}
+                                                onClick={() =>
+                                                    void (async () => {
+                                                        const ok = await syncAll(validAssets);
+                                                        if (ok) message.success(t("assets.localDirSyncSuccess"));
+                                                        else message.error(t("assets.localDirSyncFailed"));
+                                                    })()
+                                                }
+                                                className="cursor-pointer font-medium underline-offset-2 hover:underline disabled:opacity-50"
+                                                title={t("assets.syncAllToLocal")}
+                                            >
+                                                {t("assets.syncAllToLocal")}
+                                            </button>
+                                            <button type="button" onClick={() => void unbindDirectory()} className="cursor-pointer opacity-60 hover:opacity-100" title={t("assets.unbindLocalDir")}>
+                                                {t("assets.unbindLocalDir")}
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="flex items-center gap-1.5 cursor-pointer text-sm font-medium text-emerald-600 underline-offset-4 hover:underline focus-visible:outline-none dark:text-emerald-400"
+                                            onClick={() =>
+                                                void (async () => {
+                                                    const ok = await bindDirectory();
+                                                    if (ok) {
+                                                        message.success(t("assets.localDirBindSuccess"));
+                                                        void syncAll(validAssets);
+                                                    }
+                                                })()
+                                            }
+                                            title={t("assets.bindLocalDir")}
+                                        >
+                                            <FolderSync className="size-3.5" />
+                                            <span>{t("assets.bindLocalDir")}</span>
+                                        </button>
+                                    )
+                                ) : null}
                                 <button
                                     type="button"
                                     className="cursor-pointer text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-stone-300"
@@ -256,11 +315,7 @@ export default function AssetsPage() {
                                 >
                                     {t("assets.import")}
                                 </button>
-                                <button
-                                    type="button"
-                                    className="cursor-pointer text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-stone-300"
-                                    onClick={openCreate}
-                                >
+                                <button type="button" className="cursor-pointer text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-stone-300" onClick={openCreate}>
                                     {t("assets.add")}
                                 </button>
                             </div>
@@ -425,7 +480,9 @@ function AssetCard({ asset, onOpen, onEdit, onCopy, onDownload, onDelete }: { as
                     {cover ? (
                         <img src={cover} alt={asset.title} className="aspect-[4/3] w-full object-cover" />
                     ) : (
-                        <div className="flex aspect-[4/3] items-center justify-center bg-stone-100 p-5 text-center text-sm leading-6 text-stone-600 dark:bg-stone-900 dark:text-stone-300">{asset.kind === "text" ? asset.data.content : t("assets.noCover")}</div>
+                        <div className="flex aspect-[4/3] items-center justify-center bg-stone-100 p-5 text-center text-sm leading-6 text-stone-600 dark:bg-stone-900 dark:text-stone-300">
+                            {asset.kind === "text" ? asset.data.content : t("assets.noCover")}
+                        </div>
                     )}
                 </button>
             }
@@ -492,7 +549,9 @@ function AssetDrawer({ asset, onClose, onCopy, onDownload }: { asset: Asset | nu
                     {cover ? (
                         <Image src={assetCoverUrl(asset)} preview={{ src: cover }} alt={asset.title} className="rounded-lg" />
                     ) : (
-                        <div className="rounded-lg border border-stone-200 bg-stone-50 p-5 text-sm leading-6 text-stone-600 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300">{asset.kind === "text" ? asset.data.content : t("assets.noCover")}</div>
+                        <div className="rounded-lg border border-stone-200 bg-stone-50 p-5 text-sm leading-6 text-stone-600 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300">
+                            {asset.kind === "text" ? asset.data.content : t("assets.noCover")}
+                        </div>
                     )}
                     <div>
                         <Typography.Title level={4} className="!mb-2">

@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 import { localForageStorage } from "@/lib/localforage-storage";
 import { cleanupUnusedImages, ensureImagePreview, previewUrlFor, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { cleanupUnusedMedia, resolveMediaUrl } from "@/services/file-storage";
-
+import { useLocalDirectoryStore } from "./use-local-directory-store";
 export type AssetKind = "text" | "image" | "video";
 export type TextAsset = AssetBase<"text"> & { data: { content: string } };
 export type ImageAsset = AssetBase<"image"> & { data: { dataUrl: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string } };
@@ -80,17 +80,31 @@ export const useAssetStore = create<AssetStore>()(
             addAsset: (asset) => {
                 const now = new Date().toISOString();
                 const id = nanoid();
-                set((state) => ({ assets: [{ ...asset, id, createdAt: now, updatedAt: now } as Asset, ...state.assets] }));
+                const newAsset = { ...asset, id, createdAt: now, updatedAt: now } as Asset;
+                set((state) => {
+                    const nextAssets = [newAsset, ...state.assets];
+                    void useLocalDirectoryStore.getState().onAssetAdded(newAsset, nextAssets);
+                    return { assets: nextAssets };
+                });
                 return id;
             },
             updateAsset: (id, patch) =>
-                set((state) => ({
-                    assets: state.assets.map((asset) => (asset.id === id ? ({ ...asset, ...patch, updatedAt: new Date().toISOString() } as Asset) : asset)),
-                })),
+                set((state) => {
+                    const nextAssets = state.assets.map((asset) => (asset.id === id ? ({ ...asset, ...patch, updatedAt: new Date().toISOString() } as Asset) : asset));
+                    const updated = nextAssets.find((a) => a.id === id);
+                    if (updated) {
+                        void useLocalDirectoryStore.getState().onAssetAdded(updated, nextAssets);
+                    }
+                    return { assets: nextAssets };
+                }),
             removeAsset: (id) =>
                 set((state) => {
+                    const target = state.assets.find((asset) => asset.id === id);
                     const assets = state.assets.filter((asset) => asset.id !== id);
                     get().cleanupImages({ assets });
+                    if (target) {
+                        void useLocalDirectoryStore.getState().onAssetRemoved(target, assets);
+                    }
                     return { assets };
                 }),
             replaceAssets: (assets) => set({ assets }),

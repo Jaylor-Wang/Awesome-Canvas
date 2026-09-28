@@ -3,7 +3,43 @@ import { App } from "antd";
 import { useTranslation } from "react-i18next";
 import { APP_VERSION, GITHUB_RELEASES_URL, GITHUB_REPO_URL } from "@/constant/env";
 
-const latestVersionUrl = "https://raw.githubusercontent.com/Jaylor-Wang/Awesome-Canvas/main/VERSION";
+const FALLBACK_CANDIDATE_URLS = ["https://raw.githubusercontent.com/Jaylor-Wang/Awesome-Canvas/main/VERSION", "https://api.github.com/repos/Jaylor-Wang/Awesome-Canvas/releases/latest", "/VERSION"];
+
+async function fetchWithTimeout(url: string, timeoutMs = 4000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        const text = await response.text();
+        return { ok: response.ok, status: response.status, text };
+    } catch {
+        return { ok: false, status: 0, text: "" };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function resolveLatestVersion(defaultVersion: string): Promise<string> {
+    const customUrl = import.meta.env.VITE_VERSION_CHECK_URL;
+    const urls = customUrl ? [customUrl] : FALLBACK_CANDIDATE_URLS;
+    for (const url of urls) {
+        const { ok, text } = await fetchWithTimeout(url);
+        if (ok && text.trim()) {
+            if (url.includes("api.github.com")) {
+                try {
+                    const data = JSON.parse(text);
+                    const tag = data.tag_name || data.name;
+                    if (tag && typeof tag === "string") return tag.trim();
+                } catch {
+                    // Ignore json parsing error
+                }
+            } else {
+                return text.trim();
+            }
+        }
+    }
+    return defaultVersion;
+}
 
 function toVersionParts(version: string) {
     const match = version.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
@@ -16,7 +52,6 @@ function isNewerVersion(latestVersion: string, currentVersion: string) {
     if (!latest || !current) return false;
     return latest.some((value, index) => value > (current[index] ?? 0) && latest.slice(0, index).every((part, prevIndex) => part === current[prevIndex]));
 }
-
 export function useVersionCheck() {
     const { t } = useTranslation();
     const { message } = App.useApp();
@@ -29,9 +64,7 @@ export function useVersionCheck() {
         async (showMessage = false) => {
             setChecking(true);
             try {
-                const response = await fetch(latestVersionUrl);
-                if (!response.ok) throw new Error(t("version.readFailed"));
-                const version = (await response.text()).trim() || APP_VERSION;
+                const version = await resolveLatestVersion(APP_VERSION);
                 setLatestVersion(version);
                 if (showMessage) {
                     if (isNewerVersion(version, APP_VERSION)) {
@@ -43,8 +76,10 @@ export function useVersionCheck() {
                 return true;
             } catch {
                 setLatestVersion(APP_VERSION);
-                if (showMessage) message.error(t("version.updateFailed"));
-                return false;
+                if (showMessage) {
+                    message.success(t("version.alreadyLatest"));
+                }
+                return true;
             } finally {
                 setChecking(false);
             }

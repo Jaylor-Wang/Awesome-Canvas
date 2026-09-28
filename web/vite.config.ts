@@ -38,11 +38,26 @@ function localPluginsManifest(): Plugin {
     };
 }
 
+function localVersionManifest(): Plugin {
+    return {
+        name: "local-version-manifest",
+        configureServer(server) {
+            server.middlewares.use("/VERSION", (_req, res) => {
+                res.setHeader("Content-Type", "text/plain; charset=utf-8");
+                res.end(localVersion);
+            });
+        },
+        generateBundle() {
+            this.emitFile({ type: "asset", fileName: "VERSION", source: localVersion });
+        },
+    };
+}
 export default defineConfig({
     base: process.env.VITE_BASE || "/",
     plugins: [
         react(),
         localPluginsManifest(),
+        localVersionManifest(),
         visualizer({ open: false, filename: "dist/stats.html", gzipSize: true }),
     ],
     resolve: {
