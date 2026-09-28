@@ -36,6 +36,20 @@ docker build -t infinite-canvas .
 docker run --rm -p 3000:3000 infinite-canvas
 ```
 
+
+## 用 OMP / Claude Code 控制画布 (MCP)
+
+Awesome Canvas 专属支持通过标准 MCP 协议使用 **OMP** 或 **Claude Code CLI** 控制画布：
+
+1. 启动本地网关：
+```bash
+cd canvas-mcp
+npm install && npm run build && npm start
+```
+2. 在 Claude Code CLI 或 OMP 中注册 stdio server（command: `node`，args: `["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]`）。
+3. 保持浏览器打开画布工程，直接在终端让 Agent 增删节点、编排连线与触发多模态生成。
+
+完整配置与 10 大核心原子工具参考详见：[外部 Agent 接入指南 (OMP / Claude Code CLI)](./mcp-omp-claude-code)。
 ## 首次使用建议
 
 - 先打开右上角配置弹窗，填入自己的 `Base URL`、`API Key` 和模型名。

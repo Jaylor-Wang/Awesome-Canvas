@@ -5,7 +5,7 @@ description: Survey existing canvas tool assets, transport layer architecture, a
 
 # Standard MCP Architecture & External Agent Control Plan
 
-This document analyzes the built-in Agent architecture in Awesome Canvas, categorizes the existing tool assets, identifies communication bottlenecks, and details a three-phase blueprint for standardizing the control plane using the **Model Context Protocol (MCP)**. This enables mainstream external agents (e.g. Cursor, Claude Desktop, Cline, Windsurf, Zed, or custom agent runners) to control the canvas with high efficiency and low latency.
+This document analyzes the built-in Agent architecture in Awesome Canvas, categorizes the existing tool assets, identifies communication bottlenecks, and details a three-phase blueprint for standardizing the control plane using the **Model Context Protocol (MCP)**. This enables external CLI agents (exclusively supporting **OMP** and **Claude Code CLI**) to control the canvas with high efficiency and low latency.
 
 ---
 
@@ -90,7 +90,7 @@ To avoid context window bloat and agent confusion:
 ### 2.3 Target Transport Architecture (Full-Duplex WebSocket)
 
 ```txt
-[External Agent / MCP Client] (Cursor / Claude Desktop / Cline / Windsurf)
+[External Agent / MCP Client] (OMP / Claude Code CLI)
                        │
                        │ ① Standard MCP Protocol (stdio or Streamable HTTP)
                        ▼
@@ -130,4 +130,4 @@ To avoid context window bloat and agent confusion:
 ### Phase 3: Decoupling & UI Modernization (MCP Inspector)
 - Remove `@openai/codex` and legacy subprocess adapters.
 - Transform the frontend sidebar into a transparent **MCP Inspector**: live activity stream, connection status indicator, and approval mode toggle.
-- Provide one-click setup snippets for Cursor, Claude Desktop, and Cline.
+- Provide configuration snippets and instructions exclusively tailored for OMP and Claude Code CLI.

@@ -3,6 +3,7 @@
 ## Overview
 
 - [Quick Start](/docs/overview/quick-start)
+- [External Agent Access (OMP / Claude Code CLI)](/docs/overview/mcp-omp-claude-code)
 - [Features](/docs/overview/features)
 - [Deploy on Render](/docs/overview/render)
 - [Docker Deployment](/docs/overview/docker)
@@ -17,7 +18,6 @@
 
 - [Local Development](/docs/development/local-development)
 - [Canvas Data Structure](/docs/development/canvas-data-structure)
-- [How the Local Codex Connection Works](/docs/development/local-codex-canvas)
 
 ## Business
 

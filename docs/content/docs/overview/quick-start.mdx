@@ -29,6 +29,20 @@ docker build -t infinite-canvas .
 docker run --rm -p 3000:3000 infinite-canvas
 ```
 
+## Control Canvas with OMP / Claude Code CLI (MCP)
+
+Awesome Canvas exclusively supports controlling the infinite canvas via standard MCP with **OMP** and **Claude Code CLI**:
+
+1. Start the local MCP gateway:
+```bash
+cd canvas-mcp
+npm install && npm run build && npm start
+```
+2. Register the stdio server in Claude Code CLI or OMP (command: `node`, args: `["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]`).
+3. Keep your canvas project open in the browser and prompt your agent in the terminal to inspect, build, connect, and generate on the canvas.
+
+Read the full guide: [External Agent Access (OMP / Claude Code CLI)](./mcp-omp-claude-code).
+
 ## First-time setup
 
 - Open Settings and enter your `Base URL`, `API Key`, and model names.

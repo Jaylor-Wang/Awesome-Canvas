@@ -2,7 +2,7 @@
 
 面向多模态 AI 创意探索与工作流编排的高性能无限画布工作台。
 
-将无边界画布漫游、多模态生图/生视频/音频生成、参考图连接、局部重绘微调、本地智能体（Agent）调度以及资产管理深度融合在同一交互视口中。
+将无边界画布漫游、多模态生图/生视频/音频生成、参考图连接、局部重绘微调、外部 MCP 智能体调度以及资产管理深度融合在同一交互视口中。
 
 ---
 
@@ -15,7 +15,7 @@
   - **多引擎支持**：兼容标准 OpenAI 格式，全面适配主流云端 API、商业中转服务与自建模型网关。
 - **标准 MCP 协议与外部智能体控制**：
   - 项目内置 **Canvas MCP Server (`canvas-mcp`)**，遵循标准 **Model Context Protocol (MCP)** 规范。
-  - 外部 Agent（Cursor、Claude Desktop、Claude Code、Cline、Windsurf 等）可直接通过本地 stdio MCP 协议纳管并高效控制画布，毫秒级执行 10+ 核心原子工具与实时 Resources 读取，并由前端提供完整的 Undo 撤销保护。
+  - 专属支持 **OMP** 与 **Claude Code CLI**，直接通过本地 stdio MCP 协议纳管并高效控制画布，毫秒级执行 10 个核心原子工具与实时 Resources 读取，并由前端顶栏提供完整的 Undo 撤销保护。
 - **本地优先与数据安全**：
   - 核心工程、生成记录与媒体资产完全保存在浏览器本地（IndexedDB / LocalForage），保证创作数据隐私。
   - 支持工程 JSON 导入导出与 WebDAV 远程私有备份。
@@ -56,8 +56,9 @@ npm run dev
 
 ### 外部 Agent (MCP) 接入
 
-若需使用 Cursor、Claude Desktop 或 Cline 等外部 Agent 控制画布，启动内置的 MCP Server：
+Awesome Canvas 专属支持并全面适配 **OMP** 与 **Claude Code CLI** 两款命令行智能体。
 
+**第 1 步：启动本地 MCP 网关**
 ```bash
 cd canvas-mcp
 npm install
@@ -65,19 +66,27 @@ npm run build
 npm start
 ```
 
-在外部 Agent（如 Cursor 的 `.cursor/mcp.json`）中直接配置本地路径（无需额外安装 npm）：
+**第 2 步：配置终端 Agent**
 
-```json
-{
-  "mcpServers": {
-    "awesome-canvas": {
-      "command": "node",
-      "args": ["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]
-    }
-  }
-}
+- **Claude Code CLI**：
+```bash
+claude mcp add --scope user --transport stdio awesome-canvas -- node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
 ```
 
+- **OMP (Open Agent Platform)**：
+在 OMP 的全局用户 MCP 设置（如 `~/.omp/agent/config.yml`）中添加：
+```yaml
+mcp:
+  servers:
+    awesome-canvas:
+      command: "node"
+      args:
+        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
+        - "mcp"
+        - "--core"
+```
+
+保持浏览器打开画布工程，直接在终端对 OMP 或 Claude Code CLI 发出指令即可操控画布！完整工具手册详见 [外部 Agent 接入文档](docs/content/docs/overview/mcp-omp-claude-code.zh-CN.mdx)。
 首次进入可在右上角设置面板中配置自定义的 API `Base URL` 与 `API Key`，即可开始创作。
 ---
 

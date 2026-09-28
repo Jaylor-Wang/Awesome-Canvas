@@ -1,201 +1,118 @@
-# Infinite Canvas MCP & Agent
+# Awesome Canvas MCP Server (`canvas-mcp`)
 
-Infinite Canvas 支持标准 Model Context Protocol (MCP) 协议。本地启动网关后，任何外部 Agent（如 Cursor、Claude Desktop、Claude Code、Cline、Windsurf 等）均可直接、高效、低延迟地操作与控制画布。
+Awesome Canvas 内置标准 **Model Context Protocol (MCP)** 服务端与轻量化 WebSocket 通信网关。
 
-前端网页通过轻量化全双工 WebSocket 网关（`/canvas-bridge`）直连，工具调用端到端往返耗时低至毫秒级（约 2~10ms），并提供完整的 Undo/Redo 安全撤销保障。
+通过本地 stdio MCP 协议，外部命令行智能体（专属支持 **OMP** 与 **Claude Code CLI**）可直接、高效、低延迟地操作与编排浏览器中的无限画布。
 
-```bash
-npx -y @jaylor-wang/canvas-agent@latest
+前端网页通过全双工 WebSocket 网关（`/canvas-bridge`）直连，工具调用端到端往返耗时低至毫秒级（约 2~10ms），并提供完整的前端 Undo/Redo 安全撤销保障。
+
+---
+
+## 一、架构概览
+
+```
+[OMP / Claude Code CLI]
+        │
+   (stdio MCP)
+        ▼
+[canvas-mcp] (StdioServerTransport, --core 10原子工具)
+        │
+ (WebSocket /canvas-bridge, 127.0.0.1:17371)
+        ▼
+[浏览器画布 (React 19 + Undo 栈)]
 ```
 
-带上 `@latest` 是因为 npx 会缓存已下载的版本，不加就可能一直运行旧版本。
+- **服务端**：基于 `@modelcontextprotocol/sdk`，支持 stdio 通信。
+- **网关**：内置 Express + `ws` WebSocket 服务，默认监听 `127.0.0.1:17371`。
+- **只读零延迟**：`canvas_get_state` 与 Resources 直接从服务端内存快照读取，带单调 `revision` 缓存。
+- **写操作原子化**：外部写操作统一通过 `canvas_apply_ops` 批量执行，并在前端生成撤销点。
 
-需要排查连接、线程、Codex app-server 或工具调用问题时，可开启 Debug 模式：
+---
+
+## 二、本地构建与启动
+
+在 `canvas-mcp` 目录下安装依赖并编译：
 
 ```bash
-npx -y @jaylor-wang/canvas-agent@latest --debug
-```
-
-Debug 日志会以 `[DEBUG][HH:mm:ss]` 等传统格式输出到终端，并按启动日期保存到 `~/.infinite-canvas/logs/canvas-agent-YYYY-MM-DD.log`。终端日志带级别颜色，文件日志为纯文本；日志包含 HTTP、SSE、线程、turn、Codex app-server 和工具调用事件，token 与图片 Data URL 会自动隐藏。
-
-本仓库开发时也可以直接运行：
-
-```bash
-cd canvas-agent
+cd canvas-mcp
 npm install
 npm run build
-node dist/index.js
+npm start
 ```
 
-启动后会输出本机地址和 token：
+网关启动后将监听 `http://127.0.0.1:17371`，并开启 `/canvas-bridge` WebSocket 服务。前端网页打开任意画布工程后将自动连接此网关。
 
-```txt
-Local URL: http://127.0.0.1:17371
-Connect token: xxxxxx
-```
-
-在画布右上角点击 `Agent`，填入地址和 token 后连接。
-
-Codex app 插件会读取启动输出里的 Local URL 和 Connect token，并直接打开画布网页地址；Canvas Agent 不负责生成画布打开 URL。
-
-Canvas Agent 默认只监听 `127.0.0.1`。网页第一次带正确 token 连接后，Canvas Agent 会记录该网页 Origin；之后其他 Origin 不能复用这个本地 Agent，除非用户清理 `~/.infinite-canvas/canvas-agent.json` 里的 `origins`。
-
-## 发布
-
-`canvas-agent` 使用自己的 `package.json` 版本号，不跟仓库根目录 `VERSION` 绑定。推送到 `main` 后，GitHub Actions 会检查 npm 上是否已经存在当前包版本；不存在时才发布 `@jaylor-wang/canvas-agent`。
-
-发布前需要在 GitHub 仓库 Secrets 中配置 `NPM_TOKEN`。
-
-## Codex MCP
-
-如果希望 Codex 终端能直接操作画布，需要先把 Canvas Agent 注册成 Codex MCP。
-
-直接运行 `npx -y @jaylor-wang/canvas-agent@latest` 只启动本地 Agent 服务，不会安装 MCP，也不会增加 Codex 工具上下文。只有安装 Codex app 插件，或手动执行 `codex mcp add` 后，`infinite-canvas` 工具才会进入 Codex 上下文；由于工具较多，不使用时建议移除。
-
-通过插件安装时移除插件：
+需要排查连接与工具调用详情时，可开启 Debug 模式：
 
 ```bash
-codex plugin remove infinite-canvas
+npm run debug
 ```
 
-手动添加 MCP 时移除 MCP：
+---
+
+## 三、外部 Agent 接入配置（专属支持 OMP 与 Claude Code CLI）
+
+外部 Agent 推荐始终使用 `--core` 精简核心工具集（10 个高频原子操作），并配合标准 MCP Resources 读取画布，避免模型上下文臃肿。
+
+开发与日常使用建议指定本仓库构建产物的绝对路径：
+- Windows: `E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js`
+- 对应调用命令：`node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core`
+
+### 1. Claude Code CLI
+在终端执行一行命令添加用户级全局 MCP：
 
 ```bash
-codex mcp remove infinite-canvas
+claude mcp add --scope user --transport stdio awesome-canvas -- node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
 ```
 
-### Codex app 插件
-
-仓库内提供了 Codex app 插件：`plugins/infinite-canvas`。在 Codex app 中添加本仓库的 marketplace 后，可以安装 `Infinite Canvas` 插件；插件会注册同一个 `infinite-canvas` MCP，并带上画布操作说明。
-
-添加本地 marketplace 时建议使用仓库绝对路径，避免 Codex 从其他工作目录解析失败：
-
+查看连接状态：
 ```bash
-cd /path/to/infinite-canvas
-codex plugin marketplace add "$(pwd)"
-codex plugin add infinite-canvas@infinite-canvas-local
+claude mcp list
 ```
 
-插件默认通过 npm 启动 MCP；这个命令只提供 MCP 工具，不会把 MCP 写入全局配置，也不会在退出时自动卸载：
+### 2. OMP (Open Agent Platform)
+由于 OMP 用户配置（`~/.omp/agent/config.yml`）默认通常将 `mcp.enableProjectConfig` 设为 `false`，请直接在 OMP 用户级全局配置文件中添加：
 
-```bash
-npx -y @jaylor-wang/canvas-agent@latest mcp
+```yaml
+mcp:
+  servers:
+    awesome-canvas:
+      command: "node"
+      args:
+        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
+        - "mcp"
+        - "--core"
 ```
 
-使用时可以直接在 Codex 里说“打开 Infinite Canvas”，插件会启动本地 Agent，读取 Local URL 和 Connect token，然后在右侧打开 `https://canvas.best/` 并自动新建、连接画布；只有明确要求使用本地项目时才会启动本地前端。
+---
 
-Canvas Agent 启动后，给 Codex 添加 MCP：
+## 四、MCP Resources 说明
 
-```bash
-codex mcp add infinite-canvas -- npx -y @jaylor-wang/canvas-agent@latest mcp
-```
+外部 Agent 可直接通过标准 Resources URI 毫秒级读取实时画布上下文，无需占用 tool call 轮次：
+- `canvas://current/state`：获取画布全部节点（ID、类型、标题、位置、尺寸、压缩元数据）、连线与视口信息（单调递增 `revision`）。
+- `canvas://current/selection`：获取当前用户在画布中圈选或高亮选中的节点列表。
 
-本仓库开发时可以改成，实际使用建议替换为本机绝对路径：
+---
 
-```bash
-codex mcp add infinite-canvas -- node /path/to/infinite-canvas/canvas-agent/dist/index.js mcp
-```
+## 五、核心工具集 (`--core`)
 
-Canvas Agent 源码使用 TypeScript 编写，MCP 协议层使用官方 `@modelcontextprotocol/sdk`，工具入参使用 `zod` 描述。
+| 工具名称 | 类别 | 简要说明 |
+| :--- | :--- | :--- |
+| `canvas_apply_ops` | 写入（主控） | **核心原子写工具**。支持批量添加节点、更新属性、删除、连线、设置视口、触发生成。严禁拆分多次调用。 |
+| `canvas_get_state` | 读取 | 获取当前画布状态快照（优先推荐读 MCP Resource `canvas://current/state`）。 |
+| `canvas_create_generation_flow` | 编排 | 快速创建生成工作流（提示词节点 + 配置节点 + 连线）。 |
+| `canvas_run_generation` | 生成 | 触发指定配置节点的生图/生视频/生音频任务。 |
+| `generation_get_status` | 查询 | 根据任务 taskId 查询异步生成进度。 |
+| `canvas_list_projects` | 工程 | 列出用户本地浏览器存储的工程列表。 |
+| `site_navigate` | 导航 | 切换前端路由页面（仅在未打开或需要切换页面时调用）。 |
+| `prompts_search` | 资产 | 检索提示词模板库。 |
+| `assets_list` | 资产 | 列出用户本地素材库（参考图、视频、文本）。 |
+| `assets_add` | 资产 | 将文本或图片加入用户素材库。 |
 
-如果希望终端里的 Codex 不被 MCP 审批卡住，可以在 `~/.codex/config.toml` 里给这个 MCP 设置自动放行：
+---
 
-```toml
-[mcp_servers.infinite-canvas]
-command = "npx"
-args = ["-y", "@jaylor-wang/canvas-agent@latest", "mcp"]
-default_tools_approval_mode = "approve"
-```
+## 六、安全与撤销机制
 
-可用工具：
-
-- `canvas_get_state`
-- `canvas_get_selection`
-- `canvas_export_snapshot`
-- `canvas_apply_ops`
-- `canvas_create_text_node`
-- `canvas_create_image_prompt_flow`
-
-`canvas_apply_ops` 示例：
-
-```json
-{
-  "ops": [
-    {
-      "type": "add_node",
-      "nodeType": "text",
-      "title": "标题",
-      "position": { "x": 0, "y": 0 },
-      "metadata": { "content": "文本内容" }
-    }
-  ]
-}
-```
-
-## 侧边栏 Codex
-
-本地面板会把提示词发送给 Canvas Agent。Canvas Agent 使用官方 `@openai/codex` CLI 的 `codex app-server --stdio` 启动并复用同一个 Codex thread，启动时会注入 `infinite-canvas` MCP 配置并自动放行 MCP 审批，真正执行画布修改前仍由网页侧边栏二次确认。
-
-侧边栏会展示 Codex 返回的 `thread.started`、`turn.started`、`item.*`、`turn.completed` 等结构化事件；Canvas Agent 会合并短时间内的回复、思考摘要和命令输出增量，网页使用同一条消息持续更新，并把任务进度、计划、搜索、文件修改与工具操作整理为中文过程时间线。
-
-侧边栏上传或粘贴的图片会先发到本机 Canvas Agent，再由 Canvas Agent 临时写入本机文件并作为 app-server `localImage` 输入传给 Codex；前端会提示附件体积，单次请求体限制为 30MB。
-
-## 外部 Agent (MCP) 接入配置
-
-外部 Agent 推荐使用 `--core` 精简核心工具集（10个高频操作），并配合标准 MCP Resources 读取画布，避免模型上下文臃肿。
-
-### 1. Cursor
-在工作区 `.cursor/mcp.json` 或全局设置中配置：
-
-```json
-{
-  "mcpServers": {
-    "infinite-canvas": {
-      "command": "npx",
-      "args": ["-y", "@jaylor-wang/canvas-agent@latest", "mcp", "--core"]
-    }
-  }
-}
-```
-
-### 2. Claude Desktop
-在 `claude_desktop_config.json` 中配置：
-
-```json
-{
-  "mcpServers": {
-    "infinite-canvas": {
-      "command": "npx",
-      "args": ["-y", "@jaylor-wang/canvas-agent@latest", "mcp", "--core"]
-    }
-  }
-}
-```
-
-### 3. Claude Code CLI
-直接运行命令行一键添加用户级 MCP：
-
-```bash
-claude mcp add --scope user --transport stdio infinite-canvas -- npx -y @jaylor-wang/canvas-agent@latest mcp --core
-```
-
-### 4. Cline / Roo-Code / Windsurf
-在对应插件的 MCP 配置文件中加入：
-
-```json
-{
-  "mcpServers": {
-    "infinite-canvas": {
-      "command": "npx",
-      "args": ["-y", "@jaylor-wang/canvas-agent@latest", "mcp", "--core"]
-    }
-  }
-}
-```
-
-### MCP Resources 说明
-外部 Agent 可直接通过以下资源 URI 读取实时画布上下文：
-- `canvas://current/state`：获取画布全部节点（ID、文本、位置、尺寸）、连线与视口信息。
-- `canvas://current/selection`：获取当前用户选中的节点列表。
-
-外部 Agent 每次执行修改后，画布前端均会自动保留 Undo 快照，面板顶部会显示「外部 Agent 已更新画布」撤销条，支持一键撤销。
+1. **浏览器主控**：所有写操作仅在已打开的网页画布中执行。若未打开浏览器工程，工具将立刻返回清晰的 `[NO_CANVAS]` 提示，不产生任何脏数据。
+2. **顶栏一键 Undo**：外部 Agent 每次批量修改后，前端顶栏均会显示「外部 Agent 已更新画布」撤销提示，支持按 `Ctrl+Z` 或点击按钮随时回滚。
+3. **超时保护**：所有前端执行链路受严格的 120 秒超时监控保护，超时返回 `[TIMEOUT]` 错误。

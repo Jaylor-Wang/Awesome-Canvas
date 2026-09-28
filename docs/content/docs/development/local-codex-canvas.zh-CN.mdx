@@ -1,11 +1,13 @@
 ---
 title: 本地 Codex 连接画布原理
-description: 说明 Canvas Agent、MCP、SSE 和浏览器画布之间如何交互
+description: 历史文档。当前请使用 OMP / Claude Code CLI 标准 MCP 接入。
 ---
 
 # 本地 Codex 连接画布原理
 
-本地 Codex 连接画布的核心不是让 Codex 直接控制浏览器，也不是模拟鼠标点击或操作 DOM，而是在用户电脑上运行一个 `Canvas Agent` 作为桥接服务。
+> ⚠️ **历史文档归档说明 (Deprecated)**
+> 本文描述已被移除的内置 Codex 运行时与浏览器侧边栏。自 v0.22.0 起，项目仅通过标准 MCP 对接 **OMP** 与 **Claude Code CLI**。
+> 最新接入方案：[外部 Agent 接入 (OMP / Claude Code CLI)](../overview/mcp-omp-claude-code)。
 
 ```txt
 Codex / 浏览器侧边栏

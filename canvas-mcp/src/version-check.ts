@@ -5,36 +5,21 @@ import { promisify } from "node:util";
 import { VERSION } from "./config.js";
 import { logger } from "./utils/logger.js";
 
-const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
-const CODEX_VERSION = String((require("@openai/codex/package.json") as { version: string }).version);
 
 /** 输出当前版本，并在后台检查 npm 最新版本。 */
 export function checkVersions() {
-    const localCodexVersion = commandVersion("codex");
-    logger.info("Canvas Agent version", { version: VERSION });
-    logger.info("Bundled Codex version", { version: CODEX_VERSION });
-    logger.info("Local Codex version", { version: localCodexVersion || "not found" });
-    if (!localCodexVersion) {
-        logger.warn("Local Codex was not found. Install the latest version with: npm install -g @openai/codex@latest");
-    } else if (localCodexVersion !== CODEX_VERSION) {
-        logger.warn(`Bundled Codex ${CODEX_VERSION} does not match local Codex ${localCodexVersion}. Keep both current with: npm install -g @openai/codex@latest && npx -y @jaylor-wang/canvas-agent@latest`);
-    }
-    void checkLatestVersions(localCodexVersion);
+    logger.info("Canvas MCP Server version", { version: VERSION });
+    void checkLatestVersions();
 }
 
 /** 查询 npm，提醒升级不再维护的旧版本。 */
-async function checkLatestVersions(localCodexVersion: string) {
+async function checkLatestVersions() {
     try {
-        const [latestAgent, latestCodex] = await Promise.all([
-            npmVersion("@jaylor-wang/canvas-agent"),
-            npmVersion("@openai/codex"),
-        ]);
-        if (isOlder(VERSION, latestAgent)) logger.warn(`Update available: Canvas Agent ${VERSION} -> ${latestAgent}. Run: npx -y @jaylor-wang/canvas-agent@latest`);
-        if (isOlder(CODEX_VERSION, latestCodex)) logger.warn(`Update available: bundled Codex ${CODEX_VERSION} -> ${latestCodex}. Upgrade Canvas Agent with: npx -y @jaylor-wang/canvas-agent@latest`);
-        if (localCodexVersion && isOlder(localCodexVersion, latestCodex)) logger.warn(`Update available: local Codex ${localCodexVersion} -> ${latestCodex}. Run: npm install -g @openai/codex@latest`);
+        const latestAgent = await npmVersion("canvas-mcp");
+        if (isOlder(VERSION, latestAgent)) logger.warn(`Update available: Canvas MCP ${VERSION} -> ${latestAgent}`);
     } catch {
-        logger.warn("Unable to check the latest npm versions; startup will continue.");
+        // Ignore version check failure in offline / local environments
     }
 }
 

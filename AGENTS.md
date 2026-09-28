@@ -35,7 +35,7 @@
 
 ## MCP 规范
 
-- **标准协议统一**：所有外部智能体（Cursor、Claude Desktop、Claude Code、Cline、Windsurf 等）统一通过标准 Model Context Protocol 连接，不维护特定模型或客户端的私有插件。
+- **标准协议统一**：外部智能体仅支持 **OMP** 与 **Claude Code CLI**，统一走标准 Model Context Protocol。不维护 Cursor、Claude Desktop、Cline、Windsurf 或其他客户端的配置、文档或私有插件。
 - **工具集分层**：
   - 默认场景主推 `--core` 精简核心工具集（10 个高频原子工具），防止大模型上下文膨胀与幻觉。
   - 画布状态优先通过 MCP Resources（`canvas://current/state` 与 `canvas://current/selection`）直供，避免额外的 tool call 轮次消耗。

@@ -128,7 +128,7 @@ const generationFlowSchema = z.object({
 export const toolInputSchemas = {
     site_navigate: z.object({ path: z.string() }),
     canvas_list_projects: z.object({ keyword: z.string().optional(), page: z.number().optional(), pageSize: z.number().optional() }),
-    canvas_get_state: z.object({}).passthrough(),
+    canvas_get_state: z.object({ revision: z.number().optional() }),
     canvas_get_selection: z.object({}).passthrough(),
     canvas_export_snapshot: z.object({}).passthrough(),
     canvas_apply_ops: z.object({ ops: z.array(canvasOpSchema) }),
@@ -163,12 +163,12 @@ export const toolInputSchemas = {
 } satisfies Record<ToolName, z.AnyZodObject>;
 
 export const toolDescriptions: Record<ToolName, string> = {
-    site_navigate: "跳转网站页面。path 可为 / (首页)、/canvas (我的画布)、/canvas/:id (指定画布)、/image (生图工作台)、/video (视频创作台)、/prompts (提示词库)、/assets (我的素材)、/config (配置)。操作画布前若不在画布页，先用本工具打开画布。",
-    canvas_list_projects: "列出用户全部画布（仅标题、创建/更新时间、节点数、连线数，不含完整数据），支持 keyword 搜索和 page/pageSize 分页。返回的 id 可配合 site_navigate 跳转到 /canvas/:id 打开对应画布。",
-    canvas_get_state: "读取当前网页画布的节点、连线、选区和视口。",
-    canvas_get_selection: "读取当前网页画布选中的节点。",
-    canvas_export_snapshot: "导出当前画布快照，用于理解布局。",
-    canvas_apply_ops: "批量操作当前网页画布。ops 支持 add_node、update_node、delete_node、delete_connections、connect_nodes、set_viewport、select_nodes、run_generation。",
+    site_navigate: "跳转前端页面。path 为 /、/canvas/:id、/image、/video 等。画布已在浏览器打开时切勿重复调用，未连网关时切勿盲目乱跳。",
+    canvas_list_projects: "列出用户全部画布工程概览。仅在需要查找、罗列或切换工程时调用。",
+    canvas_get_state: "读取当前网页画布状态（节点、连线、视口、revision）。优先读 MCP 资源 canvas://current/state。传入上次 revision 且无变化时返回 {unchanged:true}，切勿反复轮询整图。",
+    canvas_get_selection: "读取当前网页画布选中的节点。优先通过 MCP 资源 canvas://current/selection 读取。",
+    canvas_export_snapshot: "导出当前画布完整快照，用于离线分析整体布局。",
+    canvas_apply_ops: "原子批量修改当前画布（建节点、改位置/大小、连线、设置视口、触发生成）。所有复杂写操作必须用此工具一次性完成，严禁拆成多次调用。",
     canvas_create_node: "创建任意类型节点：text、image、config、video、audio。适合创建占位图、媒体占位、配置节点或自定义 metadata 节点。",
     canvas_create_attachment_nodes: "把当前对话中用户上传的图片附件创建成真实画布图片节点。attachmentIds 使用本轮附件清单中的 ID；返回的节点 ID 可传给 canvas_create_generation_flow.referenceNodeIds 作为生成参考图。",
     canvas_create_text_node: "在当前画布创建单个文本节点。",

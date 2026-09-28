@@ -1,0 +1,177 @@
+---
+title: External Agent Access (OMP / Claude Code CLI)
+description: Control Awesome Canvas using OMP or Claude Code CLI via standard MCP
+---
+
+# External Agent Access (OMP / Claude Code CLI)
+
+Awesome Canvas exposes atomic canvas tools and real-time resources to external AI agents via the standard **Model Context Protocol (MCP)**.
+
+This project exclusively supports and optimizes for two professional CLI agents: **OMP (Open Agent Platform)** and **Claude Code CLI**. There is no need to open cluttered chat panels inside the canvas; control and orchestrate the infinite canvas directly inside your primary terminal workflow.
+
+---
+
+## 1. 2-Minute Quick Start
+
+### Step 1: Launch Web and Enter a Canvas Project
+Start the frontend server from the project root:
+```bash
+cd web
+npm run dev
+```
+Open `http://localhost:3000` in your browser and enter any canvas project (keep the tab open).
+
+### Step 2: Start the Canvas MCP Gateway
+In another terminal, start the MCP HTTP/WebSocket gateway (listens on `127.0.0.1:17371` by default):
+```bash
+cd canvas-mcp
+npm run build
+npm start
+```
+> **Note**: The web canvas connects to this gateway via full-duplex WebSocket (`/canvas-bridge`), enabling millisecond-level state sync and tool dispatching.
+
+### Step 3: Configure External Agent
+
+The MCP stdio command is:
+```bash
+node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
+```
+(On Windows configurations, use absolute path `E:\Github\Awesome-Canvas\canvas-mcp\dist\index.js` to ensure the latest local build is executed)
+
+#### Option A: Configure OMP (Open Agent Platform)
+Because OMP user configs (such as `~/.omp/agent/config.yml`) typically have `mcp.enableProjectConfig: false`, **configure it directly in your user-level MCP settings**:
+
+Add the stdio server to your OMP settings:
+```yaml
+mcp:
+  servers:
+    awesome-canvas:
+      command: "node"
+      args:
+        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
+        - "mcp"
+        - "--core"
+```
+
+#### Option B: Configure Claude Code CLI
+Add the server via Claude CLI command:
+```bash
+claude mcp add --scope user --transport stdio awesome-canvas -- node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
+```
+
+Verify connection:
+```bash
+claude mcp list
+```
+If `awesome-canvas` shows as connected, setup is complete.
+
+### Step 4: Run Your First Prompt
+In your OMP or Claude Code CLI terminal, simply ask:
+```text
+Create a text node titled "Hello" with content "Awesome Canvas MCP Connected" on the current canvas
+```
+The agent will execute `canvas_apply_ops` and generate the node instantly on your browser canvas!
+
+---
+
+## 2. Architecture & Core Concepts
+
+### 1. Why Must the Browser Tab Remain Open?
+- **Local-First & Client-Side Execution**: Infinite canvas matrix transforms, node bounding boxes, IndexedDB asset caches, and direct API calls to AI generation services are executed locally inside the browser.
+- **Fail-Fast Protection**: If the browser tab is not open or not on an active canvas project, MCP tools immediately return a structured `[NO_CANVAS]` error, preventing hallucinated loops.
+
+### 2. `--core` (10 Atomic Tools) vs Full Toolset
+- **Default `--core`**: External LLM context windows are precious. `--core` exposes only the 10 most essential atomic tools with concise descriptions, minimizing context bloat.
+- **Full 35 Tools**: Available when running without `--core` or for specialized automated scripts.
+
+### 3. MCP Resources Over Tool Polling
+- Real-time canvas states are exposed via standard MCP Resources:
+  - `canvas://current/state`: Full canvas snapshot (nodes, connections, viewport).
+  - `canvas://current/selection`: Currently selected/highlighted nodes.
+- **Zero-Latency In-Memory Cache**: Handled directly in MCP memory with a strictly monotonic `revision` counter.
+- **Anti-Bloat**: Large `data:image/` base64 strings and lengthy text contents are stripped or truncated in snapshots.
+
+### 4. Full Frontend Undo / Redo Safety
+- Whenever an external agent executes modifications (`canvas_apply_ops`), a snapshot is pushed to the frontend history stack.
+- A non-modal toast appears in the canvas top bar: "External Agent updated the canvas", allowing users to click Undo or press `Ctrl+Z` at any time.
+- Undoing immediately refreshes the gateway cache so the agent stays in sync.
+
+---
+
+## 3. Troubleshooting
+
+| Symptom | Root Cause | Solution |
+| :--- | :--- | :--- |
+| Tool returns `[NO_CANVAS]` | Browser is not open, or on the home page without an active canvas | Open `http://localhost:3000`, enter a project, keep the tab active |
+| MCP server fails to start | Outdated global npx cache or wrong path | Use absolute path: `node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core` |
+| OMP cannot find server | `mcp.enableProjectConfig: false` in `~/.omp/agent/config.yml` | Add server to global user config instead of repo-level configs |
+| Claude Code lists tools but times out | Stdio MCP launched, but background gateway is off | Run `npm start` in `canvas-mcp` (must listen on port 17371) |
+| Duplicate nodes created | Agent called individual `canvas_create_*` multiple times | Prompt the agent to use a single `canvas_apply_ops` batch call |
+
+---
+
+## 4. `--core` 10 Tools Reference
+
+All write operations are guarded by a 120-second timeout. Structured error prefixes include `[NO_CANVAS]`, `[TIMEOUT]`, `[INVALID_INPUT]`, and `[APPLY_FAILED]`.
+
+### 1. `canvas_apply_ops` (Primary Write Tool - Highly Recommended)
+- **Purpose**: Atomically batch-apply changes to the canvas (add, update, delete nodes, create connections, set viewport, select nodes, run generation).
+- **When NOT to use**: Purely read-only inspection.
+- **When MUST use**: Any modification involving one or more nodes **must be combined into a single `canvas_apply_ops` call**.
+- **Supported Operations**:
+  - `add_node`: Add node (`text`, `image`, `config`, `video`, `audio`)
+  - `update_node`: Modify node properties & metadata
+  - `delete_node`: Remove nodes
+  - `connect_nodes`: Connect nodes between handles
+  - `set_viewport`: Change pan and zoom transform (`{ x, y, k }`)
+  - `select_nodes`: Highlight nodes
+  - `run_generation`: Trigger generation
+- **Example**:
+```json
+{
+  "ops": [
+    {
+      "type": "add_node",
+      "nodeType": "text",
+      "title": "Design Specs",
+      "position": { "x": 100, "y": 100 },
+      "metadata": { "content": "Cyberpunk rainy neon street" }
+    },
+    {
+      "type": "set_viewport",
+      "viewport": { "x": 0, "y": 0, "k": 1 }
+    }
+  ]
+}
+```
+
+> **Note**: For atomicity and minimal abstraction, redundant aliases such as `canvas_batch_create_nodes` or `canvas_quick_generate` are **not provided**. All batch writes are handled by `canvas_apply_ops`.
+
+### 2. `canvas_get_state`
+- **Purpose**: Get current canvas snapshot.
+- **When NOT to use**: Prefer reading MCP Resource `canvas://current/state`.
+
+### 3. `canvas_create_generation_flow`
+- **Purpose**: Automatically assemble a generation pipeline (prompt node + config node + connection).
+
+### 4. `canvas_run_generation`
+- **Purpose**: Immediately execute image/video/audio generation on a config node.
+
+### 5. `generation_get_status`
+- **Purpose**: Query asynchronous generation progress by `taskId`.
+
+### 6. `canvas_list_projects`
+- **Purpose**: List all canvas projects stored locally in IndexedDB.
+
+### 7. `site_navigate`
+- **Purpose**: Client-side navigation (`/canvas/:id`, `/image`, `/video`).
+- **When NOT to use**: Do NOT call if already working on the target canvas.
+
+### 8. `prompts_search`
+- **Purpose**: Search prompt repository for templates.
+
+### 9. `assets_list`
+- **Purpose**: List user assets (reference images, media, text).
+
+### 10. `assets_add`
+- **Purpose**: Save a new text or image snippet to user assets.

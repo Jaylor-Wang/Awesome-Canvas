@@ -1,0 +1,185 @@
+---
+title: 外部 Agent 接入 (OMP / Claude Code CLI)
+description: 通过标准 MCP 协议使用 OMP 或 Claude Code CLI 控制 Awesome Canvas 画布
+---
+
+# 外部 Agent 接入 (OMP / Claude Code CLI)
+
+Awesome Canvas 通过标准 **Model Context Protocol (MCP)** 协议，向外部智能体暴露原子级画布工具与实时资源。
+
+本项目专属支持并全面优化两大命令行智能体：**OMP** 与 **Claude Code CLI**。无需在网页里打开任何小窗口聊天框，直接在你熟悉的终端工作流中自由编排画布。
+
+---
+
+## 一、2 分钟极速接入路径
+
+### 第 1 步：启动前端与进入画布
+在项目根目录启动前端服务：
+```bash
+cd web
+npm run dev
+```
+启动后在浏览器中打开 `http://localhost:3000` 并进入一个具体的画布工程（保持标签页开启）。
+
+### 第 2 步：启动 Canvas MCP 本地网关
+在另一个终端窗口启动 MCP HTTP/WebSocket 网关进程（默认监听 `127.0.0.1:17371`）：
+```bash
+cd canvas-mcp
+npm run build
+npm start
+```
+> **提示**：浏览器画布通过 WebSocket (`/canvas-bridge`) 优先接入该网关，实现毫秒级双向状态同步与工具派发。
+
+### 第 3 步：配置外部 Agent
+
+Awesome Canvas MCP 入口命令为：
+```bash
+node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
+```
+（在 Windows 用户可见配置中对应 `E:\Github\Awesome-Canvas\canvas-mcp\dist\index.js`，建议使用绝对路径以避免 npm 全局缓存导致的代码滞后）
+
+#### 选项 A：配置 OMP (Open Agent Platform)
+由于 OMP 用户配置（如 `~/.omp/agent/config.yml`）默认通常将 `mcp.enableProjectConfig` 设为 `false`，**请直接在全局用户级 MCP 配置中注册**：
+
+在 OMP 的全局设置或 MCP 配置文件中添加 stdio server：
+```yaml
+mcp:
+  servers:
+    awesome-canvas:
+      command: "node"
+      args:
+        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
+        - "mcp"
+        - "--core"
+```
+
+#### 选项 B：配置 Claude Code CLI
+直接在终端执行标准添加命令：
+```bash
+claude mcp add --scope user --transport stdio awesome-canvas -- node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
+```
+
+检查注册状态：
+```bash
+claude mcp list
+```
+终端显示 `awesome-canvas` 处于 connected 状态即代表注册成功。
+
+### 第 4 步：测试第一条控制指令
+在 OMP 或 Claude Code CLI 对话中直接输入：
+```text
+在当前画布创建一个标题为 Hello 的文本节点，内容为 "Awesome Canvas MCP 连接成功"
+```
+外部 Agent 将通过 `canvas_apply_ops` 瞬间在浏览器画布上完成节点创建！
+
+---
+
+## 二、架构核心与工作原理
+
+### 1. 为什么必须开着浏览器标签页？
+- **本地优先与纯直连架构**：Awesome Canvas 的图形编排、节点位置计算、IndexedDB 资产存储以及直连大模型 API 的生图/视频请求均在浏览器主线程执行。
+- **防止盲目操作**：当浏览器未启动或未打开具体画布工程时，MCP 工具会立刻返回明确的 `[NO_CANVAS]` 结构化错误并终止无意义的盲轮询，保护 Agent 上下文。
+
+### 2. `--core` 精简核心工具集 vs 全量工具集
+- **默认推行 `--core`（10 个高频原子工具）**：外部大语言模型的上下文窗口极为宝贵。`--core` 挑选了最常用的 10 个高频工具，指令极其紧凑，杜绝工具描述撑爆上下文和参数幻觉。
+- **全量 35 个工具**：仅在无 `--core` 参数或执行自动化测试脚本时暴露，普通对话交互请始终保持 `--core`。
+
+### 3. MCP Resources 优先读取
+- 画布提供两个实时标准资源：
+  - `canvas://current/state`：当前网页画布快照（节点列表、连线列表、当前视口位置）
+  - `canvas://current/selection`：当前用户在画布中圈选/点选的高亮节点
+- **内存零延迟缓存**：读操作直接由 MCP 服务端缓存返回，带有单调递增的 `revision` 变更版本号；
+- **上下文体积防爆**：快照自动剔除 `data:image/` 超长 base64，文本字段自动压缩截断，大图资产仅保留 IndexedDB 引用。
+
+### 4. 前端 Undo / 撤销安全保护
+- 外部 Agent 执行的任何写操作（`canvas_apply_ops`），前端都会自动保存前置快照并推入历史栈；
+- 前端顶栏即时弹出非模态提醒：“外部 Agent 已更新画布”，用户可随时点击撤销或按 `Ctrl+Z` 一键回滚；
+- 撤销动作触发后，前端立刻向网关回刷最新快照，确保 Agent 认知与用户视口严格同步。
+
+---
+
+## 三、常见排障清单
+
+| 常见报错 / 现象 | 产生原因 | 权威排查与处理方案 |
+| :--- | :--- | :--- |
+| 工具返回 `[NO_CANVAS]` | 浏览器未打开，或处于首页未进入具体画布工程 | 打开 `http://localhost:3000`，点击进入一个具体画布工程，保持标签页在前台或开启 |
+| MCP Server 启动失败或报错找不到模块 | 使用了 npx 旧缓存包或相对路径执行 | 切换为本地绝对路径：`node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core` |
+| OMP 无法识别到项目中的配置 | `~/.omp/agent/config.yml` 中 `mcp.enableProjectConfig: false` | 必须在 OMP 用户级全局配置文件中添加 `awesome-canvas` stdio server |
+| Claude Code 能 list 工具但调用超时挂起 | 只启动了 stdio MCP 进程，未启动网关服务 | 必须在后台开启网关：`cd canvas-mcp && npm start`（监听 17371 端口） |
+| 画布上生成了重复的节点 | 外部 Agent 拆分调用了多次 `canvas_create_*` 零散工具 | 在 Agent 提示词中明确要求使用单次 `canvas_apply_ops` 批量原子写入 |
+
+---
+
+## 四、`--core` 10 个核心工具参考手册
+
+所有核心写操作均受到 120 秒幂等超时保护，失败时返回标准错误前缀：`[NO_CANVAS]`、`[TIMEOUT]`、`[INVALID_INPUT]`、`[APPLY_FAILED]`。
+
+### 1. `canvas_apply_ops`（主写工具，极度推荐）
+- **用途**：原子批量执行画布修改（创建节点、更新属性、移动位置、调整大小、创建连线、更新视口、设置选中、触发生成）。
+- **何时不要用**：单纯只读查看画布时切勿调用。
+- **何时必须用**：任何涉及 1 个或多个节点的增删改查写操作，**必须合并为此单次工具调用**，严禁拆分成多次小工具。
+- **支持的 Operation 类型**：
+  - `add_node`：新增节点（支持 text、image、config、video、audio）
+  - `update_node`：修改节点属性与 metadata
+  - `delete_node`：删除节点
+  - `connect_nodes`：按 source/target 节点及端口创建连线
+  - `set_viewport`：调整画布平移与缩放比例（`{ x, y, k }`）
+  - `select_nodes`：高亮选中指定节点
+  - `run_generation`：触发指定生成任务
+- **调用示例**：
+```json
+{
+  "ops": [
+    {
+      "type": "add_node",
+      "nodeType": "text",
+      "title": "设计需求",
+      "position": { "x": 100, "y": 100 },
+      "metadata": { "content": "赛博朋克风格未来雨夜街道" }
+    },
+    {
+      "type": "set_viewport",
+      "viewport": { "x": 0, "y": 0, "k": 1 }
+    }
+  ]
+}
+```
+
+> **注意**：系统严格遵循最小原子性，**不提供**也不支持 `canvas_batch_create_nodes` 或 `canvas_quick_generate` 冗余别名，所有批量与组合操作均由 `canvas_apply_ops` 统一承载。
+
+### 2. `canvas_get_state`
+- **用途**：主动获取当前画布的完整状态快照。
+- **何时不要用**：优先读取 MCP Resource `canvas://current/state`。画布未连接时切勿死循环轮询。
+- **调用示例**：`{}`
+
+### 3. `canvas_create_generation_flow`
+- **用途**：快速创建一套多模态生成管线（提示词节点 + 生成配置节点 + 连线）。
+- **何时不要用**：仅需轻量修改单节点，或已有自定义连线编排时。
+
+### 4. `canvas_run_generation`
+- **用途**：通知前端立即执行某个已有配置节点的生图/生视频/生音频任务。
+- **何时不要用**：节点尚未配置好有效提示词或模型参数时。
+
+### 5. `generation_get_status`
+- **用途**：通过任务 `taskId` 查询异步生成进度。
+- **何时不要用**：非异步生成场景无需调用。
+
+### 6. `canvas_list_projects`
+- **用途**：列出本地浏览器存储的所有画布工程概要。
+- **何时不要用**：当前画布工程已在浏览器打开且正在创作时切勿调用。
+
+### 7. `site_navigate`
+- **用途**：页面路由切换（如跳转 `/image`、`/video`、`/canvas/:id`）。
+- **何时不要用**：画布已正常打开时严禁重复跳转；未连接时严禁盲跳。
+
+### 8. `prompts_search`
+- **用途**：按关键字检索内置与第三方优质提示词库。
+- **何时不要用**：用户已有明确创作 Prompt 时无需多余查询。
+
+### 9. `assets_list`
+- **用途**：检索并列出用户本地资产库中的素材（文本、参考图、视频）。
+- **何时不要用**：仅在需要将已有素材引用为生成输入时按需调用。
+
+### 10. `assets_add`
+- **用途**：将一段文本或图片素材加入本地用户资产库。
+- **何时不要用**：临时草稿无需入库。

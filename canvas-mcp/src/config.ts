@@ -10,7 +10,7 @@ export const VERSION = readPackageVersion();
 export const AGENT_PROMPT = fs.readFileSync(new URL("../agent-instructions.md", import.meta.url), "utf8");
 const initializedWorkspaces = new Set<string>();
 
-export type SiteWorkspaceConfig = { workspacePath: string; activeThreadId?: string; pinnedThreadIds?: string[] };
+export type SiteWorkspaceConfig = { workspacePath: string };
 export type CanvasAgentConfig = { url: string; token: string; origins?: string[]; workspace?: SiteWorkspaceConfig };
 
 /** 读取本地 Canvas Agent 配置，不存在时生成默认配置。 */
@@ -37,7 +37,7 @@ export function writeConfigFile(dir: string, file: string, config: CanvasAgentCo
     fs.chmodSync(file, 0o600);
 }
 
-/** 确保站点级 Codex 工作空间存在并已初始化。 */
+/** 确保站点级工作空间存在并已初始化。 */
 export function ensureSiteWorkspace(config: CanvasAgentConfig) {
     const current = config.workspace;
     if (current?.workspacePath) {
@@ -45,19 +45,18 @@ export function ensureSiteWorkspace(config: CanvasAgentConfig) {
         initializeWorkspace(workspacePath);
         return { ...current, workspacePath };
     }
-    const workspacePath = path.join(CONFIG_DIR, "codex-workspaces", "site");
+    const workspacePath = path.join(CONFIG_DIR, "workspaces", "site");
     config.workspace = { workspacePath };
     initializeWorkspace(workspacePath);
     saveConfig(config);
     return { workspacePath };
 }
 
-/** 更新站点级 Codex 工作空间配置。 */
+/** 更新站点级工作空间配置。 */
 export function updateSiteWorkspace(config: CanvasAgentConfig, patch: Partial<SiteWorkspaceConfig>) {
     const current = ensureSiteWorkspace(config);
     const workspacePath = patch.workspacePath ? resolveWorkspacePath(patch.workspacePath) : current.workspacePath;
-    const next = { ...current, ...patch, workspacePath };
-    config.workspace = { workspacePath: next.workspacePath, activeThreadId: next.activeThreadId, pinnedThreadIds: next.pinnedThreadIds };
+    config.workspace = { workspacePath };
     initializeWorkspace(workspacePath);
     saveConfig(config);
     return config.workspace;

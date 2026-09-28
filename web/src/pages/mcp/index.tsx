@@ -1,0 +1,321 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Badge, Button, Card, Radio, Table, Tag } from "antd";
+import { Check, Copy, Radio as RadioIcon, ShieldAlert, Sparkles, Terminal, Wrench } from "lucide-react";
+
+import { useCopyText } from "@/hooks/use-copy-text";
+import { useMcpStore } from "@/stores/use-mcp-store";
+
+const OMP_CONFIG_SNIPPET = `{
+  "mcpServers": {
+    "infinite-canvas": {
+      "command": "node",
+      "args": [
+        "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js",
+        "mcp",
+        "--core"
+      ]
+    }
+  }
+}`;
+
+const CLAUDE_CODE_SNIPPET = `claude mcp add --scope user --transport stdio infinite-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core`;
+
+const GATEWAY_START_SNIPPET = `cd canvas-mcp && npm start`;
+
+const CORE_TOOLS = [
+    {
+        name: "canvas_get_state",
+        descZh: "读取当前活跃画布的完整快照（节点、连线、视口与选中状态），支持 revision 增量缓存短路。",
+        descEn: "Read current active canvas snapshot with incremental revision caching.",
+        tag: "只读缓存",
+        readOnly: true,
+    },
+    {
+        name: "canvas_apply_ops",
+        descZh: "原子批量修改画布（建点、改属性、删点、连线、改视口、选中），具备顶栏 Undo 保护与 120s 超时保护。",
+        descEn: "Atomic batch mutations (add/update/delete/connect/viewport) with Undo snapshot protection.",
+        tag: "核心写入",
+        readOnly: false,
+    },
+    {
+        name: "canvas_create_generation_flow",
+        descZh: "智能生成工作流编排，根据提示词自动创建配置、文本与生图节点，并建立连线。",
+        descEn: "Intelligent generation flow orchestration creating config, prompt, and image nodes with connections.",
+        tag: "流程编排",
+        readOnly: false,
+    },
+    {
+        name: "canvas_run_generation",
+        descZh: "触发画布中指定节点的生图任务，启动模型生成。",
+        descEn: "Trigger generation task on specified canvas node.",
+        tag: "生成控制",
+        readOnly: false,
+    },
+    {
+        name: "generation_get_status",
+        descZh: "查询当前节点生成状态、进度与输出图片结果。",
+        descEn: "Poll generation status, progress, and output images.",
+        tag: "状态轮询",
+        readOnly: true,
+    },
+    {
+        name: "canvas_list_projects",
+        descZh: "列出当前浏览器本地所有的画布工程（ID、标题与修改时间）。",
+        descEn: "List all local canvas projects stored in browser IndexedDB.",
+        tag: "工程检索",
+        readOnly: true,
+    },
+    {
+        name: "site_navigate",
+        descZh: "控制网页导航切换到指定页面（如 /canvas, /image, /video, /assets, /config）。",
+        descEn: "Navigate the active browser page to a specific route.",
+        tag: "页面控制",
+        readOnly: false,
+    },
+    {
+        name: "prompts_search",
+        descZh: "检索内置提示词库，获取优质出图风格与提示词参考。",
+        descEn: "Search prompt library for high-quality style references.",
+        tag: "灵感检索",
+        readOnly: true,
+    },
+    {
+        name: "assets_list",
+        descZh: "获取本地资产库素材列表，包含已沉淀的图片与参考图。",
+        descEn: "List media assets stored in local asset library.",
+        tag: "素材检索",
+        readOnly: true,
+    },
+    {
+        name: "assets_add",
+        descZh: "将外部图片或生成结果沉淀保存到本地资产库。",
+        descEn: "Save external image or generation result into local asset library.",
+        tag: "资产沉淀",
+        readOnly: false,
+    },
+];
+
+export default function McpDocsPage() {
+    const { i18n } = useTranslation();
+    const copyText = useCopyText();
+    const connected = useMcpStore((state) => state.connected);
+    const clientCount = useMcpStore((state) => state.clientCount);
+    const [selectedClient, setSelectedClient] = useState<"omp" | "claude">("omp");
+    const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+    const isZh = i18n.language.startsWith("zh");
+
+    const handleCopy = (key: string, text: string) => {
+        copyText(text);
+        setCopiedKey(key);
+        setTimeout(() => setCopiedKey(null), 2000);
+    };
+
+    const columns = [
+        {
+            title: isZh ? "工具名称" : "Tool Name",
+            dataIndex: "name",
+            key: "name",
+            render: (name: string) => <code className="rounded bg-stone-100 px-2 py-0.5 font-mono text-xs font-semibold text-amber-600 dark:bg-stone-800 dark:text-amber-400">{name}</code>,
+        },
+        {
+            title: isZh ? "属性" : "Type",
+            dataIndex: "tag",
+            key: "tag",
+            width: 120,
+            render: (_: string, row: (typeof CORE_TOOLS)[number]) => (
+                <Tag color={row.readOnly ? "blue" : "orange"} className="m-0 text-xs">
+                    {row.tag}
+                </Tag>
+            ),
+        },
+        {
+            title: isZh ? "功能描述" : "Description",
+            key: "desc",
+            render: (_: unknown, row: (typeof CORE_TOOLS)[number]) => <span className="text-xs leading-relaxed text-stone-600 dark:text-stone-400">{isZh ? row.descZh : row.descEn}</span>,
+        },
+    ];
+
+    return (
+        <main className="h-full overflow-y-auto bg-background text-stone-950 dark:text-stone-100">
+            <div className="mx-auto max-w-6xl px-6 py-8">
+                {/* 顶栏标题与网关状态 */}
+                <div className="mb-8 flex flex-col justify-between gap-4 border-b border-stone-200 pb-6 dark:border-stone-800 md:flex-row md:items-center">
+                    <div>
+                        <div className="flex items-center gap-3">
+                            <div className="flex size-10 items-center justify-center rounded-lg bg-amber-500/10 text-amber-500 dark:bg-amber-400/10 dark:text-amber-400">
+                                <Terminal className="size-5" />
+                            </div>
+                            <div>
+                                <h1 className="text-2xl font-semibold tracking-tight">{isZh ? "MCP 配置文档" : "MCP Documentation"}</h1>
+                                <p className="text-sm text-stone-500 dark:text-stone-400">
+                                    {isZh ? "Model Context Protocol · 智能体驱动的无限画布控制协议" : "Model Context Protocol · Agent-driven infinite canvas control"}
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 实时连接状态卡片 */}
+                    <div className="flex items-center gap-3 rounded-lg border border-stone-200 bg-stone-50/60 px-4 py-2.5 dark:border-stone-800 dark:bg-stone-900/60">
+                        <RadioIcon className="size-4 text-stone-400" />
+                        <div className="text-xs">
+                            <div className="font-medium text-stone-700 dark:text-stone-300">
+                                {isZh ? "本地网关状态：" : "Gateway Status: "}
+                                <Badge status={connected ? "success" : "warning"} text={connected ? (isZh ? `已连接 (${clientCount} 画布)` : `Connected (${clientCount})`) : isZh ? "未连接 (端口 17371)" : "Offline (17371)"} />
+                            </div>
+                            <div className="text-[11px] text-stone-400">ws://127.0.0.1:17371/canvas-bridge</div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* 快速起步：双进程架构 */}
+                <div className="mb-10 grid gap-6 md:grid-cols-2">
+                    {/* 步骤 1：启动网关 */}
+                    <Card size="small" className="border-stone-200 shadow-none dark:border-stone-800 dark:bg-stone-900/40">
+                        <div className="mb-3 flex items-center justify-between">
+                            <div className="flex items-center gap-2 font-medium text-stone-900 dark:text-stone-100">
+                                <span className="flex size-5 items-center justify-center rounded-full bg-amber-500/15 text-xs font-bold text-amber-600 dark:text-amber-400">1</span>
+                                <span>{isZh ? "终端 A：启动本地 MCP 服务" : "Terminal A: Start MCP Gateway"}</span>
+                            </div>
+                            <Button
+                                size="small"
+                                type="text"
+                                icon={copiedKey === "start" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                                onClick={() => handleCopy("start", GATEWAY_START_SNIPPET)}
+                            >
+                                {isZh ? "复制" : "Copy"}
+                            </Button>
+                        </div>
+                        <p className="mb-3 text-xs text-stone-500 dark:text-stone-400">
+                            {isZh ? "在项目根目录下启动常驻后台网关进程，默认监听 17371 端口，浏览器自动握手全双工长连接：" : "Start daemon server listening on port 17371 with WebSocket bridge support:"}
+                        </p>
+                        <pre className="overflow-x-auto rounded bg-stone-900 p-3 font-mono text-xs text-stone-200">
+                            <code>{GATEWAY_START_SNIPPET}</code>
+                        </pre>
+                    </Card>
+
+                    {/* 步骤 2：配置客户端 */}
+                    <Card size="small" className="border-stone-200 shadow-none dark:border-stone-800 dark:bg-stone-900/40">
+                        <div className="mb-3 flex items-center justify-between">
+                            <div className="flex items-center gap-2 font-medium text-stone-900 dark:text-stone-100">
+                                <span className="flex size-5 items-center justify-center rounded-full bg-amber-500/15 text-xs font-bold text-amber-600 dark:text-amber-400">2</span>
+                                <span>{isZh ? "终端 B：智能体 CLI 接入" : "Terminal B: Connect Agent CLI"}</span>
+                            </div>
+                            <Radio.Group
+                                size="small"
+                                value={selectedClient}
+                                onChange={(e) => setSelectedClient(e.target.value)}
+                                optionType="button"
+                                buttonStyle="solid"
+                                options={[
+                                    { label: "OMP", value: "omp" },
+                                    { label: "Claude Code", value: "claude" },
+                                ]}
+                            />
+                        </div>
+
+                        {selectedClient === "omp" ? (
+                            <>
+                                <div className="mb-2 flex items-center justify-between">
+                                    <span className="text-xs text-stone-500 dark:text-stone-400">
+                                        {isZh ? "将配置写入 ~/.omp/agent/config.yml 或用户级 mcp.json：" : "Add to user-level OMP MCP configuration:"}
+                                    </span>
+                                    <Button
+                                        size="small"
+                                        type="text"
+                                        icon={copiedKey === "omp" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                                        onClick={() => handleCopy("omp", OMP_CONFIG_SNIPPET)}
+                                    >
+                                        {isZh ? "复制配置" : "Copy"}
+                                    </Button>
+                                </div>
+                                <pre className="max-h-48 overflow-x-auto rounded bg-stone-900 p-3 font-mono text-xs text-stone-200">
+                                    <code>{OMP_CONFIG_SNIPPET}</code>
+                                </pre>
+                            </>
+                        ) : (
+                            <>
+                                <div className="mb-2 flex items-center justify-between">
+                                    <span className="text-xs text-stone-500 dark:text-stone-400">
+                                        {isZh ? "在系统终端执行命令行一键注册：" : "Execute in terminal to register server:"}
+                                    </span>
+                                    <Button
+                                        size="small"
+                                        type="text"
+                                        icon={copiedKey === "claude" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                                        onClick={() => handleCopy("claude", CLAUDE_CODE_SNIPPET)}
+                                    >
+                                        {isZh ? "复制命令" : "Copy"}
+                                    </Button>
+                                </div>
+                                <pre className="max-h-48 overflow-x-auto rounded bg-stone-900 p-3 font-mono text-xs text-stone-200">
+                                    <code>{CLAUDE_CODE_SNIPPET}</code>
+                                </pre>
+                            </>
+                        )}
+                    </Card>
+                </div>
+
+                {/* 架构特性说明 */}
+                <div className="mb-10 grid gap-4 md:grid-cols-3">
+                    <div className="rounded-lg border border-stone-200 bg-stone-50/40 p-4 dark:border-stone-800 dark:bg-stone-900/20">
+                        <div className="mb-2 flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                            <Sparkles className="size-4 text-amber-500" />
+                            <h3 className="font-medium">{isZh ? "目标客户端专注" : "Dedicated Agent Support"}</h3>
+                        </div>
+                        <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+                            {isZh
+                                ? "专注 OMP 与 Claude Code CLI 两大专业终端智能体，去除冗余私有插件，统一走标准 Model Context Protocol。"
+                                : "Optimized specifically for OMP and Claude Code CLI over standard Model Context Protocol."}
+                        </p>
+                    </div>
+
+                    <div className="rounded-lg border border-stone-200 bg-stone-50/40 p-4 dark:border-stone-800 dark:bg-stone-900/20">
+                        <div className="mb-2 flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                            <ShieldAlert className="size-4 text-emerald-500" />
+                            <h3 className="font-medium">{isZh ? "原子写入与 Undo 保护" : "Atomic Ops & Undo Safety"}</h3>
+                        </div>
+                        <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+                            {isZh
+                                ? "外部智能体批量修改画布时自动保留前置快照，顶栏显示 Undo 撤销条；撤销后即时回刷智能体缓存，杜绝幻觉。"
+                                : "External mutations record pre-snapshots. A top-bar Undo banner enables instant revert and syncs back."}
+                        </p>
+                    </div>
+
+                    <div className="rounded-lg border border-stone-200 bg-stone-50/40 p-4 dark:border-stone-800 dark:bg-stone-900/20">
+                        <div className="mb-2 flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                            <Wrench className="size-4 text-blue-500" />
+                            <h3 className="font-medium">{isZh ? "精简核心工具集 (--core)" : "Streamlined Core Tools"}</h3>
+                        </div>
+                        <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+                            {isZh
+                                ? "主推 10 个高频原子工具，避免大模型上下文膨胀与工具选择困惑，所有批量写入均收敛至 canvas_apply_ops。"
+                                : "10 high-frequency atomic tools prevent model context blowup and tool selection confusion."}
+                        </p>
+                    </div>
+                </div>
+
+                {/* 核心原子工具集一览表 */}
+                <div className="rounded-lg border border-stone-200 bg-card p-5 dark:border-stone-800">
+                    <div className="mb-4 flex items-center justify-between">
+                        <div>
+                            <h2 className="text-base font-semibold">{isZh ? "核心 10 大原子工具手册 (--core)" : "Core 10 Atomic Tools Reference (--core)"}</h2>
+                            <p className="text-xs text-stone-500 dark:text-stone-400">
+                                {isZh ? "外部智能体通过 stdio 标准输出直接调用以下工具，控制网页画布与生成流：" : "External agents invoke the following tools to manipulate canvas and generation workflows:"}
+                            </p>
+                        </div>
+                        <Tag color="cyan">10 Tools</Tag>
+                    </div>
+                    <Table
+                        dataSource={CORE_TOOLS.map((tool) => ({ ...tool, key: tool.name }))}
+                        columns={columns}
+                        pagination={false}
+                        size="small"
+                        className="overflow-x-auto"
+                    />
+                </div>
+            </div>
+        </main>
+    );
+}
