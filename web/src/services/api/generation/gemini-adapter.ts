@@ -1,8 +1,9 @@
 import axios from "axios";
 import { nanoid } from "nanoid";
 
-import type { AiConfig } from "@/stores/use-config-store";
+import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
+import { imageToDataUrl } from "@/services/image-storage";
 import {
   type AiTextMessage,
   GenerationError,
@@ -14,9 +15,7 @@ import {
 } from "./base";
 import {
   apiText,
-  imageToDataUrl,
   readAxiosError,
-  resolveModelRequestConfig,
   parseImageDimensions,
   parseImageRatio,
   parseRatioValue,
@@ -57,6 +56,15 @@ const GEMINI_SUPPORTED_RATIOS = [
   "9:16",
   "16:9",
 ];
+
+function closestGeminiAspectRatio(value: string) {
+  const current = parseRatioValue(value);
+  const target = current.width / current.height;
+  return GEMINI_SUPPORTED_RATIOS.reduce((best, item) => {
+    const bestRatio = parseRatioValue(best);
+    return Math.abs(current.width / current.height - target) < Math.abs(bestRatio.width / bestRatio.height - target) ? item : best;
+  });
+}
 
 function geminiApiUrl(config: AiConfig, action: string): string {
   const base = config.baseUrl || "https://generativelanguage.googleapis.com";
@@ -104,12 +112,12 @@ function supportsGeminiImageSize(model: string): boolean {
 }
 
 function resolveGeminiImageConfig(config: AiConfig, params: GenerationParams) {
-  const value = params.size.trim();
+  const value = (params.size || "").trim();
   const dimensions = parseImageDimensions(value);
   const ratio = dimensions ? `${dimensions.width}:${dimensions.height}` : value;
   const aspectRatio =
     value && value.toLowerCase() !== "auto" ? closestGeminiAspectRatio(ratio) : undefined;
-  const imageSize = supportsGeminiImageSize(config.model)
+  const imageSize = supportsGeminiImageSize(config.model || config.imageModel || "")
     ? resolveGeminiImageSize(params.quality, dimensions)
     : undefined;
   const image = {

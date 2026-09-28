@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type {
   CanvasAssistantSession,
   CanvasConnection,
@@ -216,6 +216,20 @@ export function useCanvasState() {
   const connectionTargetNodeIdRef = useRef(connectionTargetNodeId);
   const selectionBoxRef = useRef(selectionBox);
   const pendingConnectionCreateRef = useRef(pendingConnectionCreate);
+
+  useLayoutEffect(() => {
+    nodesRef.current = nodes;
+    connectionsRef.current = connections;
+    selectedNodeIdsRef.current = selectedNodeIds;
+    viewportRef.current = viewport;
+    connectingParamsRef.current = connectingParams;
+    connectionTargetNodeIdRef.current = connectionTargetNodeId;
+    pendingConnectionCreateRef.current = pendingConnectionCreate;
+  }, [nodes, connections, selectedNodeIds, viewport, connectingParams, connectionTargetNodeId, pendingConnectionCreate]);
+
+  useLayoutEffect(() => {
+    selectionBoxRef.current = selectionBox;
+  }, [selectionBox]);
 
   // Utility to convert screen coordinates to canvas world coordinates
   const screenToCanvas = useCallback((clientX: number, clientY: number, containerRect: DOMRect | null) => {

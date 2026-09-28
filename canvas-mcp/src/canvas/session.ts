@@ -8,6 +8,8 @@ import type { ToolName } from "./schemas.js";
 import { CanvasStateManager } from "./state-manager.js";
 import { compactCanvasState, compactNode, isToolName, parseToolInput } from "./tools.js";
 import { ToolDispatcher } from "./tool-dispatcher.js";
+import { WebSocketBridge } from "./websocket-bridge.js";
+import { SseBridge } from "./sse-bridge.js";
 
 export const AGENT_PROTOCOL_VERSION = 6;
 const SITE_TOOLS = new Set<ToolName>([
@@ -25,12 +27,49 @@ const SITE_TOOLS = new Set<ToolName>([
 
 /** 管理网页画布连接、状态同步和工具请求。 */
 export class CanvasSession {
-    private clients = new Map<string, ServerResponse>();
-    private wsClients = new Map<string, WebSocket>();
+    private sseBridge = new SseBridge();
+    private wsBridge = new WebSocketBridge();
     private clientFocusOrder = new Map<string, number>();
     private focusSequence = 0;
     private stateManager = new CanvasStateManager();
     private toolDispatcher = new ToolDispatcher();
+
+    constructor() {
+        this.wsBridge.onMessage("state_sync", (clientId, data) => {
+            if (data.snapshot) {
+                this.updateState(data.snapshot, clientId);
+            }
+        });
+        this.wsBridge.onMessage("tool_result", (clientId, data) => {
+            const payload: { requestId?: string; error?: string; result?: unknown } = {
+                requestId: String(data.requestId || ""),
+            };
+            if (data.result !== undefined) payload.result = data.result;
+            if (data.ok === false) payload.error = String(data.error || "tool failed");
+            this.toolDispatcher.resolveResult(clientId, payload);
+        });
+        this.wsBridge.onDisconnect((clientId) => {
+            this.stateManager.delete(clientId);
+            this.toolDispatcher.clearClient(clientId);
+        });
+
+        this.sseBridge.onConnect((clientId) => {
+            if (!this.clientFocusOrder.has(clientId)) this.clientFocusOrder.set(clientId, 0);
+            if (!this.stateManager.getActiveClientId()) {
+                this.stateManager.setActive(clientId);
+                this.clientFocusOrder.set(clientId, ++this.focusSequence);
+            }
+        });
+        this.sseBridge.onDisconnect((clientId) => {
+            this.clientFocusOrder.delete(clientId);
+            this.stateManager.delete(clientId);
+            this.toolDispatcher.clearClient(clientId);
+            if (this.stateManager.getActiveClientId() === clientId) {
+                const remaining = this.sseBridge.getClientIds().sort((a, b) => (this.clientFocusOrder.get(b) || 0) - (this.clientFocusOrder.get(a) || 0))[0] || "";
+                this.stateManager.setActive(remaining);
+            }
+        });
+    }
 
     /** 获取当前目标网页的画布状态。 */
     private get canvasState() {
@@ -39,12 +78,12 @@ export class CanvasSession {
 
     /** 获取当前是否已有连接的网页（SSE 或 WebSocket）。 */
     private get hasConnectedClients() {
-        return this.clients.size > 0 || this.wsClients.size > 0;
+        return this.sseBridge.size > 0 || this.wsBridge.size > 0;
     }
 
     /** 获取当前绑定或最近激活的网页客户端。 */
     private get targetClientId() {
-        return this.stateManager.getTargetClientId() || this.wsClients.keys().next().value || "";
+        return this.stateManager.getTargetClientId() || this.wsBridge.getClientIds()[0] || "";
     }
 
     /** 返回 Canvas MCP 网关当前连接状态。 */
@@ -53,13 +92,13 @@ export class CanvasSession {
             ok: true,
             protocolVersion: AGENT_PROTOCOL_VERSION,
             hasCanvas: this.stateManager.hasAnyState(),
-            clients: this.clients.size + this.wsClients.size,
-            wsClients: this.wsClients.size,
+            clients: this.sseBridge.size + this.wsBridge.size,
+            wsClients: this.wsBridge.size,
         };
     }
     /** 将焦点切换到指定网页，在多标签页场景下影响默认路由选择。 */
     setFocus(clientId: string) {
-        if (!this.clients.has(clientId) && !this.wsClients.has(clientId)) return;
+        if (!this.sseBridge.has(clientId) && !this.wsBridge.has(clientId)) return;
         this.clientFocusOrder.set(clientId, ++this.focusSequence);
         this.stateManager.setActive(clientId);
     }
@@ -74,49 +113,23 @@ export class CanvasSession {
 
     /** 判断网页客户端是否仍连接到当前 Agent。 */
     hasClient(clientId: string) {
-        return this.clients.has(clientId) || this.wsClients.has(clientId);
+        return this.sseBridge.has(clientId) || this.wsBridge.has(clientId);
     }
 
     /** 注册新的 WebSocket 客户端。 */
     registerWsClient(clientId: string, ws: WebSocket) {
-        this.wsClients.set(clientId, ws);
+        this.wsBridge.register(clientId, ws, AGENT_PROTOCOL_VERSION);
         this.stateManager.setActive(clientId);
-        logger.info("WebSocket client registered", { clientId });
-        ws.send(JSON.stringify({ action: "connected", clientId, version: AGENT_PROTOCOL_VERSION }));
     }
 
     /** 注销 WebSocket 客户端。 */
     unregisterWsClient(clientId: string) {
-        this.wsClients.delete(clientId);
-        this.stateManager.delete(clientId);
-        this.toolDispatcher.clearClient(clientId);
-        logger.info("WebSocket client unregistered", { clientId });
+        this.wsBridge.unregister(clientId);
     }
 
     /** 处理来自 WebSocket 客户端的消息。 */
     handleWsMessage(clientId: string, rawData: string | Buffer) {
-        try {
-            const data = JSON.parse(rawData.toString()) as Record<string, unknown>;
-            if (data.action === "ping") {
-                const ws = this.wsClients.get(clientId);
-                if (ws && ws.readyState === 1) ws.send(JSON.stringify({ action: "pong", time: Date.now() }));
-                return;
-            }
-            if (data.action === "state_sync" && data.snapshot) {
-                this.updateState(data.snapshot, clientId);
-                return;
-            }
-            if (data.action === "tool_result") {
-                this.toolDispatcher.resolveResult(clientId, {
-                    requestId: String(data.requestId || ""),
-                    result: data.result,
-                    error: data.ok === false ? String(data.error || "tool failed") : undefined,
-                });
-                return;
-            }
-        } catch (error) {
-            logger.warn("Invalid WebSocket message from client", { clientId, error });
-        }
+        this.wsBridge.handleMessage(clientId, rawData);
     }
 
     /** 读取指定网页上报的画布，避免提炼时受最近焦点或其他标签页影响。 */
@@ -134,35 +147,12 @@ export class CanvasSession {
     openEvents(url: URL, res: ServerResponse) {
         const clientId = url.searchParams.get("clientId") || crypto.randomUUID();
         const statusOnly = url.searchParams.get("role") === "status";
-        logger.info("SSE client connected", { clientId, statusOnly });
-        res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-        if (!statusOnly) {
-            this.clients.set(clientId, res);
-            if (!this.clientFocusOrder.has(clientId)) this.clientFocusOrder.set(clientId, 0);
-            if (!this.stateManager.getActiveClientId()) {
-                this.stateManager.setActive(clientId);
-                this.clientFocusOrder.set(clientId, ++this.focusSequence);
-            }
-        }
-        sendEvent(res, "hello", {
-            ok: true,
-            protocolVersion: AGENT_PROTOCOL_VERSION,
+        this.sseBridge.connect(
             clientId,
-        });
-        const timer = setInterval(() => sendEvent(res, "ping", { time: Date.now() }), 15000);
-        res.on("close", () => {
-            clearInterval(timer);
-            logger.info("SSE client disconnected", { clientId, statusOnly });
-            if (statusOnly || this.clients.get(clientId) !== res) return;
-            this.clients.delete(clientId);
-            this.clientFocusOrder.delete(clientId);
-            this.stateManager.delete(clientId);
-            this.toolDispatcher.clearClient(clientId);
-            if (this.stateManager.getActiveClientId() === clientId) {
-                const remaining = [...this.clients.keys()].sort((a, b) => (this.clientFocusOrder.get(b) || 0) - (this.clientFocusOrder.get(a) || 0))[0] || "";
-                this.stateManager.setActive(remaining);
-            }
-        });
+            res,
+            [{ type: "hello", payload: { ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, clientId } }],
+            { statusOnly }
+        );
     }
 
     /** 校验工具参数并将调用分派到当前目标网页。 */
@@ -210,15 +200,11 @@ export class CanvasSession {
         if (!this.hasClient(targetClientId)) throw new Error("[NO_CANVAS] 目标网页已断开连接");
 
         return await this.toolDispatcher.call(name, input, targetClientId, (clientId, payload) => {
-            const ws = this.wsClients.get(clientId);
-            if (ws && ws.readyState === 1) {
-                ws.send(JSON.stringify(payload));
-                return true;
+            if (this.wsBridge.has(clientId)) {
+                return this.wsBridge.send(clientId, payload);
             }
-            const sseClient = this.clients.get(clientId);
-            if (sseClient && !sseClient.destroyed) {
-                sendEvent(sseClient, "tool_call", payload);
-                return true;
+            if (this.sseBridge.has(clientId)) {
+                return this.sseBridge.send(clientId, "tool_call", payload);
             }
             return false;
         });
@@ -237,15 +223,6 @@ export class CanvasSession {
         if (!state) return null;
         const selected = (state.nodes || []).filter((node) => state.selectedNodeIds?.includes(node.id));
         return selected.map(compactNode);
-    }
-}
-
-function sendEvent(res: ServerResponse, type: string, data: unknown) {
-    if (res.destroyed) return;
-    try {
-        res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
-    } catch (error) {
-        logger.warn("Failed to send SSE event", { type, error });
     }
 }
 

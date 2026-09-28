@@ -10,7 +10,12 @@ export type WsMessageHandler = (clientId: string, data: Record<string, unknown>)
 export class WebSocketBridge {
     private clients = new Map<string, WebSocket>();
     private messageHandlers = new Map<string, WsMessageHandler>();
+    private disconnectHandlers: Array<(clientId: string) => void> = [];
 
+    /** 注册断开连接监听器 */
+    onDisconnect(handler: (clientId: string) => void) {
+        this.disconnectHandlers.push(handler);
+    }
     /** 注册消息处理器 */
     onMessage(action: string, handler: WsMessageHandler) {
         this.messageHandlers.set(action, handler);
@@ -27,21 +32,26 @@ export class WebSocketBridge {
             version: protocolVersion 
         }));
 
-        ws.on("message", (rawData) => this.handleMessage(clientId, Buffer.from(rawData.toString())));
-        ws.on("close", () => this.unregister(clientId));
-        ws.on("error", (error) => {
-            logger.warn("WebSocket error", { clientId, error });
-        });
+        if (typeof ws.on === "function") {
+            ws.on("message", (rawData) => this.handleMessage(clientId, Buffer.from(rawData.toString())));
+            ws.on("close", () => this.unregister(clientId));
+            ws.on("error", (error) => {
+                logger.warn("WebSocket error", { clientId, error });
+            });
+        }
     }
-
     /** 注销 WebSocket 客户端 */
     unregister(clientId: string) {
+        if (!this.clients.has(clientId)) return;
         this.clients.delete(clientId);
         logger.info("WebSocket client unregistered", { clientId });
+        for (const handler of this.disconnectHandlers) {
+            handler(clientId);
+        }
     }
 
     /** 处理来自客户端的消息 */
-    private handleMessage(clientId: string, rawData: Buffer) {
+    handleMessage(clientId: string, rawData: string | Buffer) {
         try {
             const data = JSON.parse(rawData.toString()) as Record<string, unknown>;
             const action = String(data.action || "");

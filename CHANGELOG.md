@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v0.25.0 - 2026-09-28
+
+- [架构] 画布主页面 `project.tsx` 深度解耦，全面接入状态中枢、历史撤销、视口裁剪与稳定事件回调 4 大核心 Hooks。
+- [MCP] `canvas-mcp` 统一接入长连接网关 Bridge 抽象（`WebSocketBridge` / `SseBridge`），彻底移除 Session 层重复 Map，并补全前端 MCP Bridge 自动化单元测试。
+- [重构] 图像生成逻辑全面适配器化，`requestGeneration` / `requestEdit` 统一走 `generationFactory`，厂商特定请求构造完全解耦，`generation/**` 重新纳入严格类型体系。
+- [性能] 引入 Web Worker 独立线程（`image-processing.worker.ts`），将大图裁切（Crop）、拆分（Split）、放大（Upscale）密集运算移出渲染主线程。
+- [优化] CodeMirror 代码与 JSON 编辑器改造为组件级异步按需懒加载（`React.lazy`），剥离出 516 KB 独立异步 Chunk，显著缩减首屏主入口包体积与解析开销。
+- [类型] TypeScript 体系严格化，开启 `noUncheckedIndexedAccess` 与 `noImplicitOverride` 严格检查，`canvas-mcp` 开启 `exactOptionalPropertyTypes`。
+
 ## v0.23.0 - 2026-09-28
 
 - [重构] 彻底移除内置 Agent 对话面板、Codex 运行时与历史死代码，顶栏换装为极简实时 MCP 状态指示器（McpStatusIndicator）。

@@ -5,26 +5,21 @@ import type { CanvasNodeData } from "@/types/canvas";
  * Provides stable callback references for CanvasNode event handlers.
  * Prevents unnecessary re-renders by keeping callback identities stable across renders.
  */
-export function useStableNodeCallbacks<T extends Record<string, (...args: unknown[]) => unknown>>(callbacks: T): T {
+export function useStableNodeCallbacks<T extends Record<string, (...args: never[]) => unknown>>(callbacks: T): T {
   const callbacksRef = useRef(callbacks);
-  
-  // Update ref with latest callbacks
   callbacksRef.current = callbacks;
-  
-  // Create stable wrapper functions that delegate to the latest callbacks
-  const stableCallbacks = useMemo(() => {
-    const stable = {} as T;
-    
-    for (const key in callbacks) {
-      stable[key] = ((...args: unknown[]) => {
-        return callbacksRef.current[key](...args);
-      }) as T[Extract<keyof T, string>];
+
+  const stableRef = useRef<Record<string, (...args: unknown[]) => unknown>>({});
+
+  for (const key of Object.keys(callbacks)) {
+    if (!(key in stableRef.current)) {
+      stableRef.current[key] = (...args: unknown[]) => {
+        return (callbacksRef.current[key] as ((...args: unknown[]) => unknown) | undefined)?.(...args);
+      };
     }
-    
-    return stable;
-  }, [callbacks]);
-  
-  return stableCallbacks;
+  }
+
+  return stableRef.current as unknown as T;
 }
 
 export type NodeEventHandlers = {

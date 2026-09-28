@@ -8,6 +8,9 @@
     "declaration": true,
     "outDir": "dist",
     "rootDir": "src",
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
     "skipLibCheck": true
   },
   "include": ["src/**/*.ts"],

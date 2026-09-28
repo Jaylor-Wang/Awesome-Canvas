@@ -24,8 +24,14 @@ export class SseBridge {
     }
 
     /** 建立 SSE 连接 */
-    connect(clientId: string, res: ServerResponse, initialEvents: Array<{ type: string; payload: unknown }> = []) {
-        logger.info("SSE client connected", { clientId });
+    connect(
+        clientId: string,
+        res: ServerResponse,
+        initialEvents: Array<{ type: string; payload: unknown }> = [],
+        options: { statusOnly?: boolean } = {}
+    ) {
+        const statusOnly = Boolean(options.statusOnly);
+        logger.info("SSE client connected", { clientId, statusOnly });
 
         res.writeHead(200, {
             "Content-Type": "text/event-stream",
@@ -33,7 +39,9 @@ export class SseBridge {
             Connection: "keep-alive",
         });
 
-        this.clients.set(clientId, res);
+        if (!statusOnly) {
+            this.clients.set(clientId, res);
+        }
 
         // 发送初始事件
         initialEvents.forEach((event) => {
@@ -48,16 +56,17 @@ export class SseBridge {
         // 处理断开
         res.on("close", () => {
             clearInterval(heartbeat);
-            logger.info("SSE client disconnected", { clientId });
-            
-            if (this.clients.get(clientId) === res) {
-                this.clients.delete(clientId);
-                this.disconnectHandlers.forEach((handler) => handler(clientId, res));
-            }
+            logger.info("SSE client disconnected", { clientId, statusOnly });
+
+            if (statusOnly || this.clients.get(clientId) !== res) return;
+            this.clients.delete(clientId);
+            this.disconnectHandlers.forEach((handler) => handler(clientId, res));
         });
 
-        // 触发连接回调
-        this.connectHandlers.forEach((handler) => handler(clientId, res));
+        if (!statusOnly) {
+            // 触发连接回调
+            this.connectHandlers.forEach((handler) => handler(clientId, res));
+        }
     }
 
     /** 向指定客户端发送事件 */
@@ -87,8 +96,8 @@ export class SseBridge {
 
     /** 发送 SSE 事件到响应流 */
     private sendEvent(res: ServerResponse, type: string, payload: unknown) {
-        res.write(`event: ${type}\n`);
-        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        if (res.destroyed) return;
+        res.write(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
     }
 
     /** 获取客户端连接状态 */

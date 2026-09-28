@@ -167,7 +167,8 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
                         }
                         if (event.key === "Enter") {
                             event.preventDefault();
-                            insertReference(candidates[Math.min(activeIndex, candidates.length - 1)]);
+                            const target = candidates[Math.min(activeIndex, candidates.length - 1)];
+                            if (target) insertReference(target);
                             return;
                         }
                         if (event.key === "Escape") {

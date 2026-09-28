@@ -14,7 +14,7 @@ function isNewerVersion(latestVersion: string, currentVersion: string) {
     const latest = toVersionParts(latestVersion);
     const current = toVersionParts(currentVersion);
     if (!latest || !current) return false;
-    return latest.some((value, index) => value > current[index] && latest.slice(0, index).every((part, prevIndex) => part === current[prevIndex]));
+    return latest.some((value, index) => value > (current[index] ?? 0) && latest.slice(0, index).every((part, prevIndex) => part === current[prevIndex]));
 }
 
 export function useVersionCheck() {

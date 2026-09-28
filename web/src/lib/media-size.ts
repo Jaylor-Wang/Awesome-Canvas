@@ -20,13 +20,13 @@ export const imageSizePresets: Record<string, Record<string, string>> = {
 
 export function parsePixelSize(value: string) {
     const match = String(value || "").match(/^(\d+)x(\d+)$/i);
-    if (!match) return null;
+    if (!match?.[1] || !match?.[2]) return null;
     return { width: Number(match[1]), height: Number(match[2]) };
 }
 
 export function parseAspectRatio(value: string) {
     const match = String(value || "").match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
-    if (!match) return null;
+    if (!match?.[1] || !match?.[2]) return null;
     const width = Number(match[1]);
     const height = Number(match[2]);
     if (!width || !height) return null;
@@ -61,7 +61,7 @@ export function inferMediaScale(size: string, storedScale?: string) {
     if (parseAspectRatio(size)) return "auto";
     const pixels = parsePixelSize(size);
     if (!pixels) return "auto";
-    const presetScale = Object.keys(imageSizePresets).find((scale) => Object.values(imageSizePresets[scale]).includes(`${pixels.width}x${pixels.height}`));
+    const presetScale = Object.keys(imageSizePresets).find((scale) => Object.values(imageSizePresets[scale] ?? {}).includes(`${pixels.width}x${pixels.height}`));
     if (presetScale) return presetScale;
     const longSide = Math.max(pixels.width, pixels.height);
     if (longSide >= 3072) return "4k";
@@ -89,7 +89,7 @@ export function computeMediaSize(scale: string, ratio: string) {
     if (ratio === "auto" || !ratio) return "auto";
     const normalizedScale = normalizeMediaScale(scale);
     if (normalizedScale === "auto") return ratio;
-    return imageSizePresets[normalizedScale][ratio];
+    return imageSizePresets[normalizedScale]?.[ratio] ?? "auto";
 }
 
 export function readMediaDimensions(size: string, scale: string, ratio: string) {

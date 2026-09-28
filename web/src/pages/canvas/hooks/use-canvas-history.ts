@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { CanvasHistoryEntry } from "./use-canvas-history-types";
 import type { CanvasStateSetters, CanvasStateRefs } from "./use-canvas-state";
-import type { CanvasAssistantSession } from "@/types/canvas";
+import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData } from "@/types/canvas";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 
 export type UseHistoryParams = {
   projectLoaded: boolean;
-  nodes: CanvasStateSetters["setNodes"] extends React.Dispatch<React.SetStateAction<infer T>> ? T : never;
-  connections: CanvasStateSetters["setConnections"] extends React.Dispatch<React.SetStateAction<infer T>> ? T : never;
+  nodes: CanvasNodeData[];
+  connections: CanvasConnection[];
   chatSessions: CanvasAssistantSession[];
   activeChatId: string | null;
   backgroundMode: CanvasBackgroundMode;
@@ -15,7 +15,7 @@ export type UseHistoryParams = {
   setters: Pick<
     CanvasStateSetters,
     "setNodes" | "setConnections" | "setChatSessions" | "setActiveChatId" | "setBackgroundMode" | "setShowImageInfo" | "setHistoryState"
-  >;
+  > & Partial<Pick<CanvasStateSetters, "setSelectedNodeIds" | "setSelectedConnectionId" | "setContextMenu">>;
   refs: Pick<CanvasStateRefs, "nodesRef" | "connectionsRef">;
 };
 
@@ -76,10 +76,14 @@ export function useCanvasHistory(params: UseHistoryParams) {
   }, []);
 
   const undo = useCallback(() => {
+    if (historyCommitTimerRef.current) {
+      clearTimeout(historyCommitTimerRef.current);
+      historyCommitTimerRef.current = null;
+    }
     const { past, future } = historyRef.current;
     if (!past.length) return;
-
     const previous = past[past.length - 1];
+    if (!previous) return;
     const current = createHistoryEntry();
 
     applyingHistoryRef.current = true;
@@ -89,7 +93,9 @@ export function useCanvasHistory(params: UseHistoryParams) {
     setters.setActiveChatId(previous.activeChatId);
     setters.setBackgroundMode(previous.backgroundMode);
     setters.setShowImageInfo(previous.showImageInfo);
-
+    setters.setSelectedNodeIds?.(new Set());
+    setters.setSelectedConnectionId?.(null);
+    setters.setContextMenu?.(null);
     historyRef.current = {
       past: past.slice(0, -1),
       future: [current, ...future],
@@ -106,10 +112,14 @@ export function useCanvasHistory(params: UseHistoryParams) {
   }, [createHistoryEntry, setters]);
 
   const redo = useCallback(() => {
+    if (historyCommitTimerRef.current) {
+      clearTimeout(historyCommitTimerRef.current);
+      historyCommitTimerRef.current = null;
+    }
     const { past, future } = historyRef.current;
     if (!future.length) return;
-
     const next = future[0];
+    if (!next) return;
     const current = createHistoryEntry();
 
     applyingHistoryRef.current = true;
@@ -119,7 +129,9 @@ export function useCanvasHistory(params: UseHistoryParams) {
     setters.setActiveChatId(next.activeChatId);
     setters.setBackgroundMode(next.backgroundMode);
     setters.setShowImageInfo(next.showImageInfo);
-
+    setters.setSelectedNodeIds?.(new Set());
+    setters.setSelectedConnectionId?.(null);
+    setters.setContextMenu?.(null);
     historyRef.current = {
       past: [...past, current],
       future: future.slice(1),

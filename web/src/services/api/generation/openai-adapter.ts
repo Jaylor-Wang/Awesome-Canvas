@@ -1,6 +1,9 @@
 import axios from "axios";
-import type { AiConfig } from "@/stores/use-config-store";
+import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
+import { buildImageReferencePromptText } from "@/lib/image-reference-prompt";
+import { dataUrlToFile } from "@/lib/image-utils";
+import { imageToDataUrl } from "@/services/image-storage";
 import {
   type AiTextMessage,
   GenerationError,
@@ -13,14 +16,10 @@ import {
 import {
   aiApiUrl,
   aiHeaders,
-  buildImageReferencePromptText,
-  dataUrlToFile,
-  imageToDataUrl,
   normalizeBackground,
   normalizeQuality,
   parseImagePayload,
   readAxiosError,
-  resolveModelRequestConfig,
   resolveRequestSize,
   withSystemPrompt,
   type ImageApiResponse,

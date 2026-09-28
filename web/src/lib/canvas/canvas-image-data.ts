@@ -1,3 +1,6 @@
+import { nanoid } from "nanoid";
+import type { ImageWorkerResponse } from "@/workers/image-processing.worker";
+
 export type ImageCropRect = {
     x: number;
     y: number;
@@ -33,8 +36,68 @@ export type ImageSplitPiece = {
     column: number;
     dataUrl: string;
 };
+let workerInstance: Worker | null = null;
+const pendingWorkerRequests = new Map<string, { resolve: (val: unknown) => void; reject: (err: unknown) => void }>();
 
-export async function cropDataUrl(dataUrl: string, crop?: ImageCropRect) {
+function getWorker(): Worker | null {
+    if (typeof window === "undefined" || typeof Worker === "undefined") return null;
+    if (!workerInstance) {
+        try {
+            workerInstance = new Worker(new URL("../../workers/image-processing.worker.ts", import.meta.url), {
+                type: "module",
+            });
+            workerInstance.onmessage = (event: MessageEvent<ImageWorkerResponse>) => {
+                const res = event.data;
+                const pending = pendingWorkerRequests.get(res.id);
+                if (!pending) return;
+                pendingWorkerRequests.delete(res.id);
+                if (res.success) {
+                    pending.resolve(res.result);
+                } else {
+                    pending.reject(new Error(res.error));
+                }
+            };
+            workerInstance.onerror = (err) => {
+                console.warn("[image-worker] Worker error:", err);
+                workerInstance?.terminate();
+                workerInstance = null;
+                for (const pending of pendingWorkerRequests.values()) {
+                    pending.reject(new Error("Worker terminated unexpectedly"));
+                }
+                pendingWorkerRequests.clear();
+            };
+        } catch (err) {
+            console.warn("[image-worker] Failed to initialize worker, falling back to main thread:", err);
+            workerInstance = null;
+        }
+    }
+    return workerInstance;
+}
+
+type ImageWorkerTask =
+    | { type: "crop"; dataUrl: string; crop?: ImageCropRect }
+    | { type: "split"; dataUrl: string; params: ImageSplitParams }
+    | { type: "upscale"; dataUrl: string; params: ImageUpscaleParams };
+
+function runInWorker<T>(request: ImageWorkerTask): Promise<T> {
+    const worker = getWorker();
+    if (!worker) throw new Error("Worker not available");
+    const id = nanoid();
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    pendingWorkerRequests.set(id, { resolve: resolve as (val: unknown) => void, reject });
+    worker.postMessage({ ...request, id });
+    return promise;
+}
+
+export async function cropDataUrl(dataUrl: string, crop?: ImageCropRect): Promise<string> {
+    try {
+        return await runInWorker<string>({ type: "crop", dataUrl, crop });
+    } catch {
+        return cropDataUrlFallback(dataUrl, crop);
+    }
+}
+
+async function cropDataUrlFallback(dataUrl: string, crop?: ImageCropRect): Promise<string> {
     const image = await loadImage(dataUrl);
     if (crop) {
         return drawCrop(image, Math.floor(crop.x * image.width), Math.floor(crop.y * image.height), Math.ceil(crop.width * image.width), Math.ceil(crop.height * image.height));
@@ -46,17 +109,25 @@ export async function cropDataUrl(dataUrl: string, crop?: ImageCropRect) {
 }
 
 export async function splitDataUrl(dataUrl: string, params: ImageSplitParams): Promise<ImageSplitPiece[]> {
+    try {
+        return await runInWorker<ImageSplitPiece[]>({ type: "split", dataUrl, params });
+    } catch {
+        return splitDataUrlFallback(dataUrl, params);
+    }
+}
+
+async function splitDataUrlFallback(dataUrl: string, params: ImageSplitParams): Promise<ImageSplitPiece[]> {
     const image = await loadImage(dataUrl);
     const xCuts = buildSplitCuts(params.verticalLines, image.width, Math.max(1, Math.floor(params.columns)));
     const yCuts = buildSplitCuts(params.horizontalLines, image.height, Math.max(1, Math.floor(params.rows)));
     const pieces: ImageSplitPiece[] = [];
 
     for (let row = 0; row < yCuts.length - 1; row += 1) {
-        const sy = yCuts[row];
-        const sh = yCuts[row + 1] - sy;
+        const sy = yCuts[row] ?? 0;
+        const sh = (yCuts[row + 1] ?? sy) - sy;
         for (let column = 0; column < xCuts.length - 1; column += 1) {
-            const sx = xCuts[column];
-            const sw = xCuts[column + 1] - sx;
+            const sx = xCuts[column] ?? 0;
+            const sw = (xCuts[column + 1] ?? sx) - sx;
             pieces.push({ row, column, dataUrl: drawCrop(image, sx, sy, sw, sh) });
         }
     }
@@ -109,7 +180,15 @@ export async function transformAngleDataUrl(dataUrl: string, params: ImageAngleT
     return canvas.toDataURL("image/png");
 }
 
-export async function upscaleDataUrl(dataUrl: string, params: ImageUpscaleParams) {
+export async function upscaleDataUrl(dataUrl: string, params: ImageUpscaleParams): Promise<string> {
+    try {
+        return await runInWorker<string>({ type: "upscale", dataUrl, params });
+    } catch {
+        return upscaleDataUrlFallback(dataUrl, params);
+    }
+}
+
+async function upscaleDataUrlFallback(dataUrl: string, params: ImageUpscaleParams): Promise<string> {
     const image = await loadImage(dataUrl);
     const { width, height } = resolveUpscaleSize(image.width, image.height, params.targetLongEdge);
     return params.algorithm === "high" ? drawStepUpscale(image, width, height) : drawResize(image, image.width, image.height, width, height, params.algorithm);
@@ -166,9 +245,10 @@ function drawResizeCanvas(source: CanvasImageSource, sourceWidth: number, source
 }
 
 function loadImage(dataUrl: string) {
-    return new Promise<HTMLImageElement>((resolve) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.src = dataUrl;
-    });
+    const { promise, resolve, reject } = Promise.withResolvers<HTMLImageElement>();
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = dataUrl;
+    return promise;
 }

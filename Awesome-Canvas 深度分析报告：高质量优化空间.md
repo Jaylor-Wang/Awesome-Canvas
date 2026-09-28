@@ -1,6 +1,6 @@
 # Awesome-Canvas 深度分析：高质量优化空间
 
-基于仓库现状（2026-09-28，v0.22.0 代码面）。P0 / P1 主路径已落地；P2 / P3 仍是后续优化。
+基于仓库现状（2026-09-28，v0.23.0 代码面）。P0 / P1 主路径已落地；P2 / P3 仍是后续优化。
 
 ---
 
@@ -10,15 +10,15 @@
 
 抽出独立 hooks（`web/src/pages/canvas/hooks/`）：
 
-| 文件 | 职责 |
-|------|------|
-| `use-canvas-state.ts` | 节点 / 连线 / 视口 / 选中 |
-| `use-canvas-history.ts` | Undo/Redo 防抖提交 |
-| `use-mcp-bridge.ts` | MCP WS 桥接 + 外部写 Undo 快照 |
-| `use-plugin-host.tsx` | 插件宿主 |
-| `use-viewport-culling.ts` | 视口裁剪 |
-| `use-stable-node-callbacks.ts` | 节点回调引用稳定化 |
-| `use-canvas-performance.ts` | 开发态 FPS / 裁剪率 |
+| 文件                           | 职责                           |
+| ------------------------------ | ------------------------------ |
+| `use-canvas-state.ts`          | 节点 / 连线 / 视口 / 选中      |
+| `use-canvas-history.ts`        | Undo/Redo 防抖提交             |
+| `use-mcp-bridge.ts`            | MCP WS 桥接 + 外部写 Undo 快照 |
+| `use-plugin-host.tsx`          | 插件宿主                       |
+| `use-viewport-culling.ts`      | 视口裁剪                       |
+| `use-stable-node-callbacks.ts` | 节点回调引用稳定化             |
+| `use-canvas-performance.ts`    | 开发态 FPS / 裁剪率            |
 
 `project.tsx` 已接 `useMcpBridge` / `usePluginHost`。视口裁剪在页面内联（`visibleNodes` / `visibleConnections`，padding 280）。
 
@@ -79,13 +79,13 @@ sse-bridge.ts         SSE 模块（同上）
 
 ### P2
 
-1. **图片处理 Web Worker**  
+1. **图片处理 Web Worker**
    `web/src/lib/canvas/canvas-image-data.ts` 的 crop / split / upscale 仍在主线程。大图会卡 UI。不要改超时 / 体积上限，除非用户确认。
 
-2. **Bundle 分析与依赖**  
+2. **Bundle 分析与依赖**
    无 visualizer。`radix-ui` 是否死依赖、lucide 是否可按图标导入，用分析报告再删，禁止盲删。
 
-3. **TypeScript 更严**  
+3. **TypeScript 更严**
    `strict: true` 已开。`noUncheckedIndexedAccess` / `noImplicitOverride` / `exactOptionalPropertyTypes` 未开。打开会大面积报错，单独做，不要夹在功能 PR 里。先把 `generation/**` 重新 include 进 `tsc`。
 
 ### P3
@@ -102,7 +102,7 @@ sse-bridge.ts         SSE 模块（同上）
 - 先读后改，最小 diff；不擅自改无关文件
 - 不新增 MCP 工具名；`ToolDispatcher` 120000 ms 不动，除非用户确认
 - 不虚构云同步；目标客户端仅 OMP + Claude Code CLI
-- 不提交、不推送、不打 tag；不改 VERSION（升 0.23.0 时三处一起改）
+- 不提交、不推送、不打 tag；不改 VERSION（升 0.25.0 时三处一起改）
 
 ---
 

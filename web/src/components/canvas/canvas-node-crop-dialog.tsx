@@ -174,7 +174,7 @@ function moveCrop(crop: CanvasImageCropRect, dx: number, dy: number): CanvasImag
 }
 
 function resizeCrop(crop: CanvasImageCropRect, dx: number, dy: number, handle: ResizeHandle, aspectRatio: number | null, box: DOMRect): CanvasImageCropRect {
-    let next = { ...crop };
+    const next = { ...crop };
     if (handle.includes("e")) next.width = crop.width + dx;
     if (handle.includes("s")) next.height = crop.height + dy;
     if (handle.includes("w")) {
@@ -220,7 +220,7 @@ function resolveRatio(preset: string, image: { width: number; height: number } |
     if (preset === "fixed") return fixedRatio;
     if (preset === "original") return image.width / image.height;
     const [width, height] = preset.split(":").map(Number);
-    return width > 0 && height > 0 ? width / height : null;
+    return width && height && width > 0 && height > 0 ? width / height : null;
 }
 
 function fitCropToRatio(crop: CanvasImageCropRect, ratio: number, image: { width: number; height: number }): CanvasImageCropRect {

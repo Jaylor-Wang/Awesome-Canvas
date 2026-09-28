@@ -17,7 +17,7 @@ export function parseChangelog(content: string): ReleaseInfo[] {
                 items: lines
                     .map((line) => line.trim().match(/^\+\s+\[(.+?)\]\s+(.+)$/))
                     .filter((match): match is RegExpMatchArray => Boolean(match))
-                    .map((match) => ({ type: match[1], content: match[2] })),
+                    .map((match) => ({ type: match[1] ?? "", content: match[2] ?? "" })),
             };
         })
         .filter((release) => release.items.length);

@@ -411,7 +411,7 @@ function canvasHasPaint(canvas: HTMLCanvasElement) {
     if (!context) return false;
     const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
     for (let index = 3; index < data.length; index += 4) {
-        if (data[index] > 0) return true;
+        if ((data[index] ?? 0) > 0) return true;
     }
     return false;
 }

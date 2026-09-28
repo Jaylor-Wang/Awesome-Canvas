@@ -77,7 +77,8 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
         if (match.index === undefined) continue;
         hasToken = true;
         nextPrompt += prompt.slice(lastIndex, match.index);
-        const input = inputByNodeId.get(match[1]);
+        const matchId = match[1];
+        const input = matchId ? inputByNodeId.get(matchId) : undefined;
         if (input) {
             const labels = flattenGenerationInputs([input]).map((resource) => {
                 let label = labelByNodeId.get(resource.nodeId);

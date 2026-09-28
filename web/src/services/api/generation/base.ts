@@ -1,7 +1,25 @@
 import type { AiConfig } from "@/stores/use-config-store";
+import type { ReferenceImage } from "@/types/image";
 import { normalizeQuality, normalizeBackground, resolveRequestSize, withSystemPrompt } from "./utils";
 
 export type RequestOptions = { signal?: AbortSignal };
+
+export type GeneratedImage = {
+  id: string;
+  dataUrl: string;
+};
+
+export type GenerationParams = {
+  count: number;
+  quality?: string;
+  size?: string;
+  background?: string;
+};
+
+export type AiTextMessage = {
+  role: "system" | "user" | "assistant";
+  content: string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }>;
+};
 
 export class GenerationError extends Error {
   constructor(
@@ -24,6 +42,29 @@ export interface ImageGenerationParams extends TextGenerationParams {
   size?: string;
   background?: string;
   negativePrompt?: string;
+}
+
+export interface ImageGenerationAdapter {
+  canHandle(config: AiConfig): boolean;
+  generateImages(
+    config: AiConfig,
+    prompt: string,
+    params: GenerationParams,
+    options?: RequestOptions
+  ): Promise<GeneratedImage[]>;
+  editImages(
+    config: AiConfig,
+    prompt: string,
+    references: ReferenceImage[],
+    params: GenerationParams,
+    options?: RequestOptions
+  ): Promise<GeneratedImage[]>;
+  askImageQuestion(
+    config: AiConfig,
+    messages: AiTextMessage[],
+    params: TextGenerationParams,
+    options?: RequestOptions
+  ): Promise<string>;
 }
 
 export interface GenerationAdapter {

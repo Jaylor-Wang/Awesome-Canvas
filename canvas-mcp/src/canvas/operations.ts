@@ -125,7 +125,7 @@ function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot
     const configId = `config-${crypto.randomUUID()}`;
     const referenceNodeIds = Array.isArray(input.referenceNodeIds) ? input.referenceNodeIds.filter((id): id is string => typeof id === "string") : [];
     // When the prompt only @-mentions nodes already passed as references, reuse them instead of minting a duplicate text node.
-    const mentionedIds = [...prompt.matchAll(/@\[node:([\w-]+)\]/g)].map((match) => match[1]);
+    const mentionedIds = [...prompt.matchAll(/@\[node:([\w-]+)\]/g)].map((match) => match[1]).filter((id): id is string => typeof id === "string");
     const reuseReferences = referenceNodeIds.length > 0 && mentionedIds.length > 0
         && mentionedIds.every((id) => referenceNodeIds.includes(id))
         && prompt.replace(/@\[node:[\w-]+\]/g, "").trim() === "";

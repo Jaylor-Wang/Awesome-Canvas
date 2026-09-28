@@ -55,11 +55,12 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const syncMention = (nextValue: string, cursor: number) => {
         const prefix = nextValue.slice(0, cursor);
         const match = /(^|\s)@([^\s@]*)$/.exec(prefix);
-        if (!match || !references.some((item) => item.active)) {
+        const query = match?.[2];
+        if (!match || query === undefined || !references.some((item) => item.active)) {
             closeMention();
             return;
         }
-        setMention({ start: cursor - match[2].length - 1, query: match[2] });
+        setMention({ start: cursor - query.length - 1, query });
         setActiveIndex(0);
     };
 
@@ -163,7 +164,8 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                         }
                         if (event.key === "Enter") {
                             event.preventDefault();
-                            insertReference(candidates[Math.min(activeIndex, candidates.length - 1)]);
+                            const target = candidates[Math.min(activeIndex, candidates.length - 1)];
+                            if (target) insertReference(target);
                             return;
                         }
                         if (event.key === "Escape") {
@@ -332,13 +334,15 @@ function deleteAdjacentLabel(value: string, caret: number, direction: "backward"
             if (!label) continue;
             const match = new RegExp(`(^|\\s)(${escapeRegExp(label)})\\s*$`).exec(before);
             if (match) {
-                const start = match.index + match[1].length; // Label start; preserve the preceding separator space.
+                const prefixSpace = match[1] ?? "";
+                const start = match.index + prefixSpace.length; // Label start; preserve the preceding separator space.
                 return { value: value.slice(0, start) + value.slice(caret), caret: start };
             }
         }
     } else {
         // Forward deletion requires the caret to follow a line boundary or whitespace to avoid cutting into other text.
-        if (caret > 0 && !/\s/.test(value[caret - 1])) return null;
+        const prevChar = value[caret - 1];
+        if (caret > 0 && (!prevChar || !/\s/.test(prevChar))) return null;
         const after = value.slice(caret);
         for (const label of labels) {
             if (!label) continue;

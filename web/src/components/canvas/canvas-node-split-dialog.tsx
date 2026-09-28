@@ -264,10 +264,13 @@ function findLineSpot(lines: number[]) {
     let spot = 0.5;
     let max = 0;
     for (let index = 0; index < cuts.length - 1; index += 1) {
-        const gap = cuts[index + 1] - cuts[index];
+        const c1 = cuts[index];
+        const c2 = cuts[index + 1];
+        if (c1 === undefined || c2 === undefined) continue;
+        const gap = c2 - c1;
         if (gap > max) {
             max = gap;
-            spot = cuts[index] + gap / 2;
+            spot = c1 + gap / 2;
         }
     }
     return spot;

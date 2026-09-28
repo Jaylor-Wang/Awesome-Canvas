@@ -408,7 +408,10 @@ async function runWithConcurrency<T, R>(items: T[], limit: number, worker: (item
         Array.from({ length: Math.min(limit, items.length) }, async () => {
             while (nextIndex < items.length) {
                 const index = nextIndex++;
-                results[index] = await worker(items[index], index);
+                const item = items[index];
+                if (item !== undefined) {
+                    results[index] = await worker(item, index);
+                }
             }
         }),
     );

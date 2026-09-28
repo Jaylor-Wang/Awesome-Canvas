@@ -181,3 +181,5 @@ export function ModelScriptEditor({ open, capability, modelName, value, onSave, 
         </Modal>
     );
 }
+
+export default ModelScriptEditor;

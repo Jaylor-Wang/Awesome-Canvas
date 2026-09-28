@@ -25,7 +25,7 @@ export function findGroupDropTarget(movedIds: Set<string>, nodes: CanvasNodeData
     // Walk backwards instead of copying and reversing; this runs on every drag frame.
     for (let index = nodes.length - 1; index >= 0; index -= 1) {
         const group = nodes[index];
-        if (group.type !== CanvasNodeType.Group || movedIds.has(group.id)) continue;
+        if (!group || group.type !== CanvasNodeType.Group || movedIds.has(group.id)) continue;
         if (movingNodes.some((node) => containsCenter(group, node))) return group;
     }
     return null;
@@ -73,7 +73,7 @@ export function getGroupWrapRect(members: CanvasNodeData[]) {
 export function canGroupSelectedNodes(selectedIds: Set<string>, nodes: CanvasNodeData[]) {
     const members = collectGroupMemberNodes(selectedIds, nodes);
     if (members.length < 2) return false;
-    const groupId = members[0].metadata?.groupId;
+    const groupId = members[0]?.metadata?.groupId;
     return !groupId || members.some((node) => node.metadata?.groupId !== groupId);
 }
 
@@ -126,7 +126,7 @@ export function findContainingGroupId(node: CanvasNodeData, nodes: CanvasNodeDat
     // Called once per moved node when a drag ends, so avoid copying the node list each time.
     for (let index = nodes.length - 1; index >= 0; index -= 1) {
         const group = nodes[index];
-        if (group.type === CanvasNodeType.Group && group.id !== node.id && containsCenter(group, node)) return group.id;
+        if (group && group.type === CanvasNodeType.Group && group.id !== node.id && containsCenter(group, node)) return group.id;
     }
     return undefined;
 }
@@ -148,4 +148,29 @@ export function normalizeConnection(firstNodeId: string, secondNodeId: string, n
     if (first.type === CanvasNodeType.Config && firstHandleType === "target") return { fromNodeId: second.id, toNodeId: first.id };
     if (first.type === CanvasNodeType.Config) return { fromNodeId: first.id, toNodeId: second.id };
     return { fromNodeId: first.id, toNodeId: second.id };
+}
+
+export function wrapIntoGroup(selectedIds: Set<string>, nodes: CanvasNodeData[]) {
+    const members = collectGroupMemberNodes(selectedIds, nodes);
+    const rect = getGroupWrapRect(members);
+    const group: CanvasNodeData = {
+        id: `group-${Date.now()}`,
+        type: CanvasNodeType.Group,
+        title: "Group",
+        position: { x: rect.x, y: rect.y },
+        width: rect.width,
+        height: rect.height,
+        metadata: {},
+    };
+    const result = applyGroupSelection(selectedIds, nodes, [], group);
+    return {
+        groupId: group.id,
+        nodes: result ? result.nodes : nodes,
+    };
+}
+
+export function getConnectionPath(from: { x: number; y: number }, to: { x: number; y: number }, curvature = 50) {
+    const deltaX = Math.abs(to.x - from.x) * 0.5;
+    const curve = Math.max(deltaX, curvature);
+    return `M ${from.x} ${from.y} C ${from.x + curve} ${from.y}, ${to.x - curve} ${to.y}, ${to.x} ${to.y}`;
 }

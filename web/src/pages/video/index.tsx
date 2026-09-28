@@ -711,8 +711,12 @@ function serializeLog(log: GenerationLog): GenerationLog {
 function moveListItem<T>(items: T[], index: number, offset: number) {
     const targetIndex = index + offset;
     if (targetIndex < 0 || targetIndex >= items.length) return items;
+    const current = items[index];
+    const target = items[targetIndex];
+    if (current === undefined || target === undefined) return items;
     const next = [...items];
-    [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
+    next[index] = target;
+    next[targetIndex] = current;
     return next;
 }
 

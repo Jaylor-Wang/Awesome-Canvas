@@ -164,7 +164,8 @@ export function CanvasConfigComposer({ nodeId, nodes, value, inputs, connectedNo
                             }
                             if (event.key === "Enter") {
                                 event.preventDefault();
-                                insertReference(candidates[Math.min(activeIndex, candidates.length - 1)]);
+                                const target = candidates[Math.min(activeIndex, candidates.length - 1)];
+                                if (target) insertReference(target);
                                 return;
                             }
                             if (event.key === "Escape") {
@@ -362,7 +363,7 @@ function parseComposerTokens(value: string): Token[] {
     for (const match of value.matchAll(CONFIG_REFERENCE_PATTERN)) {
         if (match.index === undefined) continue;
         if (match.index > lastIndex) tokens.push({ type: "text", value: value.slice(lastIndex, match.index) });
-        tokens.push({ type: "reference", nodeId: match[1] });
+        if (match[1]) tokens.push({ type: "reference", nodeId: match[1] });
         lastIndex = match.index + match[0].length;
     }
     if (lastIndex < value.length) tokens.push({ type: "text", value: value.slice(lastIndex) });
