@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge, Button, Card, Radio, Table, Tag } from "antd";
 import { Check, Copy, Radio as RadioIcon, ShieldAlert, Sparkles, Terminal, Wrench } from "lucide-react";
@@ -103,8 +103,56 @@ export default function McpDocsPage() {
     const clientCount = useMcpStore((state) => state.clientCount);
     const [selectedClient, setSelectedClient] = useState<"omp" | "claude">("omp");
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const [gatewayStatus, setGatewayStatus] = useState<{
+        online: boolean;
+        clients: number;
+        hasCanvas: boolean;
+    } | null>(null);
+
+    useEffect(() => {
+        let active = true;
+        const probeGateway = async () => {
+            try {
+                const res = await fetch("http://127.0.0.1:17371/health");
+                if (!res.ok) throw new Error("gateway offline");
+                const data = (await res.json()) as { ok?: boolean; clients?: number; hasCanvas?: boolean };
+                if (active && data.ok) {
+                    const clients = typeof data.clients === "number" ? data.clients : data.hasCanvas ? 1 : 0;
+                    setGatewayStatus({
+                        online: true,
+                        clients,
+                        hasCanvas: Boolean(data.hasCanvas),
+                    });
+                    useMcpStore.getState().setMcpState({
+                        connected: true,
+                        clientCount: clients,
+                    });
+                }
+            } catch {
+                if (active) {
+                    setGatewayStatus({
+                        online: false,
+                        clients: 0,
+                        hasCanvas: false,
+                    });
+                }
+            }
+        };
+
+        void probeGateway();
+        const timer = setInterval(probeGateway, 3000);
+        return () => {
+            active = false;
+            clearInterval(timer);
+        };
+    }, []);
 
     const isZh = i18n.language.startsWith("zh");
+    const isOnline = gatewayStatus ? gatewayStatus.online : connected;
+    const activeClients = gatewayStatus ? gatewayStatus.clients : clientCount;
+    const hasCanvas = gatewayStatus ? gatewayStatus.hasCanvas : connected;
+    const badgeStatus = isOnline ? "success" : "warning";
+    const badgeText = isOnline ? (hasCanvas || activeClients > 0 ? (isZh ? `已连接 (${activeClients} 画布)` : `Connected (${activeClients})`) : isZh ? "服务运行中 (等待打开画布)" : "Running (Ready)") : isZh ? "未连接 (端口 17371)" : "Offline (17371)";
 
     const handleCopy = (key: string, text: string) => {
         copyText(text);
@@ -149,9 +197,7 @@ export default function McpDocsPage() {
                             </div>
                             <div>
                                 <h1 className="text-2xl font-semibold tracking-tight">{isZh ? "MCP 配置文档" : "MCP Documentation"}</h1>
-                                <p className="text-sm text-stone-500 dark:text-stone-400">
-                                    {isZh ? "Model Context Protocol · 智能体驱动的无限画布控制协议" : "Model Context Protocol · Agent-driven infinite canvas control"}
-                                </p>
+                                <p className="text-sm text-stone-500 dark:text-stone-400">{isZh ? "Model Context Protocol · 智能体驱动的无限画布控制协议" : "Model Context Protocol · Agent-driven infinite canvas control"}</p>
                             </div>
                         </div>
                     </div>
@@ -162,7 +208,7 @@ export default function McpDocsPage() {
                         <div className="text-xs">
                             <div className="font-medium text-stone-700 dark:text-stone-300">
                                 {isZh ? "本地网关状态：" : "Gateway Status: "}
-                                <Badge status={connected ? "success" : "warning"} text={connected ? (isZh ? `已连接 (${clientCount} 画布)` : `Connected (${clientCount})`) : isZh ? "未连接 (端口 17371)" : "Offline (17371)"} />
+                                <Badge status={badgeStatus} text={badgeText} />
                             </div>
                             <div className="text-[11px] text-stone-400">ws://127.0.0.1:17371/canvas-bridge</div>
                         </div>
@@ -178,12 +224,7 @@ export default function McpDocsPage() {
                                 <span className="flex size-5 items-center justify-center rounded-full bg-amber-500/15 text-xs font-bold text-amber-600 dark:text-amber-400">1</span>
                                 <span>{isZh ? "终端 A：启动本地 MCP 服务" : "Terminal A: Start MCP Gateway"}</span>
                             </div>
-                            <Button
-                                size="small"
-                                type="text"
-                                icon={copiedKey === "start" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                                onClick={() => handleCopy("start", GATEWAY_START_SNIPPET)}
-                            >
+                            <Button size="small" type="text" icon={copiedKey === "start" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />} onClick={() => handleCopy("start", GATEWAY_START_SNIPPET)}>
                                 {isZh ? "复制" : "Copy"}
                             </Button>
                         </div>
@@ -218,15 +259,8 @@ export default function McpDocsPage() {
                         {selectedClient === "omp" ? (
                             <>
                                 <div className="mb-2 flex items-center justify-between">
-                                    <span className="text-xs text-stone-500 dark:text-stone-400">
-                                        {isZh ? "将配置写入 ~/.omp/agent/config.yml 或用户级 mcp.json：" : "Add to user-level OMP MCP configuration:"}
-                                    </span>
-                                    <Button
-                                        size="small"
-                                        type="text"
-                                        icon={copiedKey === "omp" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                                        onClick={() => handleCopy("omp", OMP_CONFIG_SNIPPET)}
-                                    >
+                                    <span className="text-xs text-stone-500 dark:text-stone-400">{isZh ? "将配置写入 ~/.omp/agent/config.yml 或用户级 mcp.json：" : "Add to user-level OMP MCP configuration:"}</span>
+                                    <Button size="small" type="text" icon={copiedKey === "omp" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />} onClick={() => handleCopy("omp", OMP_CONFIG_SNIPPET)}>
                                         {isZh ? "复制配置" : "Copy"}
                                     </Button>
                                 </div>
@@ -237,15 +271,8 @@ export default function McpDocsPage() {
                         ) : (
                             <>
                                 <div className="mb-2 flex items-center justify-between">
-                                    <span className="text-xs text-stone-500 dark:text-stone-400">
-                                        {isZh ? "在系统终端执行命令行一键注册：" : "Execute in terminal to register server:"}
-                                    </span>
-                                    <Button
-                                        size="small"
-                                        type="text"
-                                        icon={copiedKey === "claude" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-                                        onClick={() => handleCopy("claude", CLAUDE_CODE_SNIPPET)}
-                                    >
+                                    <span className="text-xs text-stone-500 dark:text-stone-400">{isZh ? "在系统终端执行命令行一键注册：" : "Execute in terminal to register server:"}</span>
+                                    <Button size="small" type="text" icon={copiedKey === "claude" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />} onClick={() => handleCopy("claude", CLAUDE_CODE_SNIPPET)}>
                                         {isZh ? "复制命令" : "Copy"}
                                     </Button>
                                 </div>
@@ -265,9 +292,7 @@ export default function McpDocsPage() {
                             <h3 className="font-medium">{isZh ? "目标客户端专注" : "Dedicated Agent Support"}</h3>
                         </div>
                         <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
-                            {isZh
-                                ? "专注 OMP 与 Claude Code CLI 两大专业终端智能体，去除冗余私有插件，统一走标准 Model Context Protocol。"
-                                : "Optimized specifically for OMP and Claude Code CLI over standard Model Context Protocol."}
+                            {isZh ? "专注 OMP 与 Claude Code CLI 两大专业终端智能体，去除冗余私有插件，统一走标准 Model Context Protocol。" : "Optimized specifically for OMP and Claude Code CLI over standard Model Context Protocol."}
                         </p>
                     </div>
 
@@ -277,9 +302,7 @@ export default function McpDocsPage() {
                             <h3 className="font-medium">{isZh ? "原子写入与 Undo 保护" : "Atomic Ops & Undo Safety"}</h3>
                         </div>
                         <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
-                            {isZh
-                                ? "外部智能体批量修改画布时自动保留前置快照，顶栏显示 Undo 撤销条；撤销后即时回刷智能体缓存，杜绝幻觉。"
-                                : "External mutations record pre-snapshots. A top-bar Undo banner enables instant revert and syncs back."}
+                            {isZh ? "外部智能体批量修改画布时自动保留前置快照，顶栏显示 Undo 撤销条；撤销后即时回刷智能体缓存，杜绝幻觉。" : "External mutations record pre-snapshots. A top-bar Undo banner enables instant revert and syncs back."}
                         </p>
                     </div>
 
@@ -289,9 +312,7 @@ export default function McpDocsPage() {
                             <h3 className="font-medium">{isZh ? "精简核心工具集 (--core)" : "Streamlined Core Tools"}</h3>
                         </div>
                         <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
-                            {isZh
-                                ? "主推 10 个高频原子工具，避免大模型上下文膨胀与工具选择困惑，所有批量写入均收敛至 canvas_apply_ops。"
-                                : "10 high-frequency atomic tools prevent model context blowup and tool selection confusion."}
+                            {isZh ? "主推 10 个高频原子工具，避免大模型上下文膨胀与工具选择困惑，所有批量写入均收敛至 canvas_apply_ops。" : "10 high-frequency atomic tools prevent model context blowup and tool selection confusion."}
                         </p>
                     </div>
                 </div>
@@ -307,13 +328,7 @@ export default function McpDocsPage() {
                         </div>
                         <Tag color="cyan">10 Tools</Tag>
                     </div>
-                    <Table
-                        dataSource={CORE_TOOLS.map((tool) => ({ ...tool, key: tool.name }))}
-                        columns={columns}
-                        pagination={false}
-                        size="small"
-                        className="overflow-x-auto"
-                    />
+                    <Table dataSource={CORE_TOOLS.map((tool) => ({ ...tool, key: tool.name }))} columns={columns} pagination={false} size="small" className="overflow-x-auto" />
                 </div>
             </div>
         </main>
