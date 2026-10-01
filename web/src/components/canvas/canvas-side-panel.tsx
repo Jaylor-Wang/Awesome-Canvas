@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
-import { App, Empty, Input, Popconfirm, Select, Tag } from "antd";
-import { Check, ChevronRight, Download, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
+import { App, Empty, Input, Modal, Popconfirm, Radio, Select, Tag } from "antd";
+import { Check, ChevronRight, Copy, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +10,9 @@ import { getNodeDefinition } from "@/lib/canvas/node-registry";
 import { cn } from "@/lib/utils";
 import { uploadMediaFile } from "@/services/file-storage";
 import { previewUrlFor, subscribeImagePreviews, getImagePreviewRevision, uploadImage } from "@/services/image-storage";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
+import { usePromptTemplateStore, type PromptTemplate, type PromptTemplateType } from "@/stores/use-prompt-template-store";
 import { CANVAS_SIDE_PANEL_MAX_WIDTH, CANVAS_SIDE_PANEL_MIN_WIDTH, CANVAS_SIDE_PANEL_MOTION_MS, useCanvasSidePanelStore } from "@/stores/use-canvas-side-panel-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -20,13 +22,14 @@ import type { InsertAssetPayload } from "./asset-picker-modal";
 const PANEL_MOTION_SECONDS = CANVAS_SIDE_PANEL_MOTION_MS / 1000;
 const PANEL_EASE = [0.22, 1, 0.36, 1] as const;
 
-type PanelTab = "canvas" | "assets";
+type PanelTab = "canvas" | "assets" | "templates";
 type Props = {
     nodes: CanvasNodeData[];
     selectedNodeIds: Set<string>;
     onFocusNode: (nodeId: string) => void;
     onPreviewNode: (nodeId: string) => void;
     onInsertAsset: (payload: InsertAssetPayload) => void;
+    onCreateNodeFromTemplate?: (type: CanvasNodeType.Image | CanvasNodeType.Video, prompt: string, title?: string) => void;
 };
 
 const NODE_TYPE_ICON: Record<string, typeof Square> = {
@@ -45,7 +48,7 @@ const STATUS_COLOR: Record<string, string> = {
     idle: "transparent",
 };
 
-export function CanvasSidePanel({ nodes, selectedNodeIds, onFocusNode, onPreviewNode, onInsertAsset }: Props) {
+export function CanvasSidePanel({ nodes, selectedNodeIds, onFocusNode, onPreviewNode, onInsertAsset, onCreateNodeFromTemplate }: Props) {
     const { t } = useTranslation();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const [tab, setTab] = useState<PanelTab>("canvas");
@@ -94,12 +97,19 @@ export function CanvasSidePanel({ nodes, selectedNodeIds, onFocusNode, onPreview
                 style={{ width, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
                 data-canvas-no-zoom
             >
-                <div className="flex items-center gap-5 px-4 pt-3.5">
+                <div className="flex items-center gap-4 px-4 pt-3.5">
                     <TabButton label={t("canvas.sidePanel.canvas")} active={tab === "canvas"} theme={theme} onClick={() => setTab("canvas")} />
                     <TabButton label={t("canvas.sidePanel.assets")} active={tab === "assets"} theme={theme} onClick={() => setTab("assets")} />
+                    <TabButton label={t("canvas.sidePanel.promptTemplates")} active={tab === "templates"} theme={theme} onClick={() => setTab("templates")} />
                 </div>
                 <div className="mt-2 min-h-0 flex-1 overflow-hidden">
-                    {tab === "canvas" ? <CanvasNodesTab nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={onFocusNode} onPreviewNode={onPreviewNode} theme={theme} /> : <CanvasAssetsTab onInsert={onInsertAsset} theme={theme} />}
+                    {tab === "canvas" ? (
+                        <CanvasNodesTab nodes={nodes} selectedNodeIds={selectedNodeIds} onFocusNode={onFocusNode} onPreviewNode={onPreviewNode} theme={theme} />
+                    ) : tab === "assets" ? (
+                        <CanvasAssetsTab onInsert={onInsertAsset} theme={theme} />
+                    ) : (
+                        <CanvasTemplatesTab nodes={nodes} selectedNodeIds={selectedNodeIds} onCreateNode={onCreateNodeFromTemplate} theme={theme} />
+                    )}
                 </div>
                 <button type="button" className="absolute inset-y-0 right-0 z-40 w-4 translate-x-1/2 cursor-col-resize" onPointerDown={startResize} aria-label={t("canvas.sidePanel.resize")} />
             </motion.aside>
@@ -498,3 +508,362 @@ function AssetCover({ asset }: { asset: Asset }) {
     }
     return <img src={asset.coverUrl || asset.data.dataUrl} alt="" className="size-full object-cover transition duration-300 group-hover:scale-[1.04]" />;
 }
+
+// ---------------------------------------------------------------------------
+// Templates tab: list prompt templates for image and video generation,
+// click to quickly create a corresponding node with prompt prefilled.
+// ---------------------------------------------------------------------------
+
+type TemplateFilterType = "all" | "image" | "video";
+
+const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
+    nodes,
+    selectedNodeIds,
+    onCreateNode,
+    theme,
+}: {
+    nodes: CanvasNodeData[];
+    selectedNodeIds: Set<string>;
+    onCreateNode?: (type: CanvasNodeType.Image | CanvasNodeType.Video, prompt: string, title?: string) => void;
+    theme: CanvasTheme;
+}) {
+    const { t } = useTranslation();
+    const { message } = App.useApp();
+    const copyText = useCopyText();
+    const templates = usePromptTemplateStore((state) => state.templates);
+    const addTemplate = usePromptTemplateStore((state) => state.addTemplate);
+    const updateTemplate = usePromptTemplateStore((state) => state.updateTemplate);
+    const removeTemplate = usePromptTemplateStore((state) => state.removeTemplate);
+    const resetToDefaults = usePromptTemplateStore((state) => state.resetToDefaults);
+
+    const [keyword, setKeyword] = useState("");
+    const [typeFilter, setTypeFilter] = useState<TemplateFilterType>("all");
+    const [activeTag, setActiveTag] = useState<string>("all");
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editingTemplate, setEditingTemplate] = useState<PromptTemplate | null>(null);
+
+    // Form states for Add / Edit
+    const [formTitle, setFormTitle] = useState("");
+    const [formType, setFormType] = useState<PromptTemplateType>("image");
+    const [formPrompt, setFormPrompt] = useState("");
+    const [formTags, setFormTags] = useState<string[]>([]);
+
+    // Find currently selected image/video node if any
+    const selectedMediaNode = useMemo(() => {
+        if (selectedNodeIds.size !== 1) return null;
+        const [firstId] = selectedNodeIds;
+        const node = nodes.find((item) => item.id === firstId);
+        if (!node || (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video)) return null;
+        return node;
+    }, [nodes, selectedNodeIds]);
+
+    // Available tags across all templates
+    const allTags = useMemo(() => {
+        const set = new Set<string>();
+        for (const tpl of templates) {
+            if (tpl.tags) {
+                for (const tag of tpl.tags) set.add(tag);
+            }
+        }
+        return Array.from(set);
+    }, [templates]);
+
+    // Filtered templates
+    const filtered = useMemo(() => {
+        const query = keyword.trim().toLowerCase();
+        return templates.filter((tpl) => {
+            if (typeFilter !== "all" && tpl.type !== typeFilter) return false;
+            if (activeTag !== "all" && !tpl.tags?.includes(activeTag)) return false;
+            if (!query) return true;
+            return tpl.title.toLowerCase().includes(query) || tpl.prompt.toLowerCase().includes(query) || Boolean(tpl.tags?.some((tag) => tag.toLowerCase().includes(query)));
+        });
+    }, [templates, typeFilter, activeTag, keyword]);
+
+    const openAddModal = () => {
+        setEditingTemplate(null);
+        if (selectedMediaNode) {
+            setFormType(selectedMediaNode.type === CanvasNodeType.Video ? "video" : "image");
+            setFormTitle(selectedMediaNode.title || "");
+            setFormPrompt(selectedMediaNode.metadata?.composerContent || selectedMediaNode.metadata?.prompt || "");
+        } else {
+            setFormType("image");
+            setFormTitle("");
+            setFormPrompt("");
+        }
+        setFormTags([]);
+        setModalOpen(true);
+    };
+
+    const openEditModal = (tpl: PromptTemplate) => {
+        setEditingTemplate(tpl);
+        setFormType(tpl.type);
+        setFormTitle(tpl.title);
+        setFormPrompt(tpl.prompt);
+        setFormTags(tpl.tags || []);
+        setModalOpen(true);
+    };
+
+    const handlePrefillFromSelected = () => {
+        if (!selectedMediaNode) return;
+        setFormType(selectedMediaNode.type === CanvasNodeType.Video ? "video" : "image");
+        if (selectedMediaNode.title) setFormTitle(selectedMediaNode.title);
+        const prompt = selectedMediaNode.metadata?.composerContent || selectedMediaNode.metadata?.prompt || "";
+        if (prompt) setFormPrompt(prompt);
+    };
+
+    const handleSaveTemplate = () => {
+        const trimmedTitle = formTitle.trim();
+        const trimmedPrompt = formPrompt.trim();
+        if (!trimmedPrompt) {
+            message.warning(t("canvas.sidePanel.templatePrompt"));
+            return;
+        }
+        const title = trimmedTitle || (formType === "video" ? t("canvas.sidePanel.videoNode") : t("canvas.sidePanel.imageNode"));
+        if (editingTemplate) {
+            updateTemplate(editingTemplate.id, {
+                title,
+                type: formType,
+                prompt: trimmedPrompt,
+                tags: formTags,
+            });
+            message.success(t("common.saved"));
+        } else {
+            addTemplate({
+                title,
+                type: formType,
+                prompt: trimmedPrompt,
+                tags: formTags,
+            });
+            message.success(t("common.saved"));
+        }
+        setModalOpen(false);
+    };
+
+    const handleCardClick = (tpl: PromptTemplate) => {
+        if (!onCreateNode) return;
+        const targetType = tpl.type === "video" ? CanvasNodeType.Video : CanvasNodeType.Image;
+        onCreateNode(targetType, tpl.prompt, tpl.title);
+        message.success(
+            t("canvas.sidePanel.createNodeSuccess", {
+                type: tpl.type === "video" ? t("canvas.sidePanel.videoNode") : t("canvas.sidePanel.imageNode"),
+            }),
+        );
+    };
+
+    return (
+        <div className="flex h-full flex-col">
+            <div className="flex items-center gap-2 px-3 pb-2 pt-1">
+                <Input size="small" allowClear prefix={<Search className="size-3.5 text-stone-400" />} placeholder={t("canvas.sidePanel.searchTemplates")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+                <button
+                    type="button"
+                    onClick={openAddModal}
+                    className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition hover:bg-black/5 dark:hover:bg-white/10"
+                    style={{ color: theme.node.text }}
+                    title={t("canvas.sidePanel.addTemplate")}
+                >
+                    <Plus className="size-3.5" />
+                    {t("canvas.sidePanel.add")}
+                </button>
+            </div>
+
+            <div className="flex items-center gap-1 px-3 pb-1.5">
+                <button
+                    type="button"
+                    onClick={() => setTypeFilter("all")}
+                    className={cn("rounded px-2 py-0.5 text-xs font-medium transition", typeFilter === "all" ? "font-semibold shadow-xs" : "opacity-60 hover:opacity-100")}
+                    style={{
+                        background: typeFilter === "all" ? theme.toolbar.activeBg : "transparent",
+                        color: theme.node.text,
+                    }}
+                >
+                    {t("canvas.sidePanel.filterAll")}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setTypeFilter("image")}
+                    className={cn("flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition", typeFilter === "image" ? "font-semibold shadow-xs" : "opacity-60 hover:opacity-100")}
+                    style={{
+                        background: typeFilter === "image" ? theme.toolbar.activeBg : "transparent",
+                        color: theme.node.text,
+                    }}
+                >
+                    <ImageIcon className="size-3 text-emerald-500" />
+                    {t("canvas.sidePanel.filterImage")}
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setTypeFilter("video")}
+                    className={cn("flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition", typeFilter === "video" ? "font-semibold shadow-xs" : "opacity-60 hover:opacity-100")}
+                    style={{
+                        background: typeFilter === "video" ? theme.toolbar.activeBg : "transparent",
+                        color: theme.node.text,
+                    }}
+                >
+                    <Video className="size-3 text-amber-500" />
+                    {t("canvas.sidePanel.filterVideo")}
+                </button>
+            </div>
+
+            {allTags.length > 0 ? (
+                <div className="flex flex-wrap gap-1 px-3 pb-2">
+                    <Tag.CheckableTag checked={activeTag === "all"} className={cn("prompt-filter-tag !text-[11px]", activeTag === "all" && "is-active")} onChange={() => setActiveTag("all")}>
+                        {t("common.all")}
+                    </Tag.CheckableTag>
+                    {allTags.map((tag) => (
+                        <Tag.CheckableTag key={tag} checked={activeTag === tag} className={cn("prompt-filter-tag !text-[11px]", activeTag === tag && "is-active")} onChange={() => setActiveTag((prev) => (prev === tag ? "all" : tag))}>
+                            {tag}
+                        </Tag.CheckableTag>
+                    ))}
+                </div>
+            ) : null}
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+                {filtered.length > 0 ? (
+                    <div className="space-y-2">
+                        {filtered.map((tpl) => (
+                            <div
+                                key={tpl.id}
+                                className="group relative rounded-xl border p-2.5 transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                                style={{
+                                    borderColor: theme.node.stroke,
+                                    background: theme.node.panel,
+                                    color: theme.node.text,
+                                }}
+                            >
+                                <button type="button" onClick={() => handleCardClick(tpl)} className="absolute inset-0 z-0 rounded-xl" title={t("canvas.sidePanel.createNodeTooltip")} aria-label={tpl.title} />
+                                <div className="flex items-center justify-between gap-1 pb-1">
+                                    <div className="flex min-w-0 items-center gap-1.5">
+                                        <span
+                                            className={cn(
+                                                "flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                                                tpl.type === "video" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+                                            )}
+                                        >
+                                            {tpl.type === "video" ? <Video className="size-2.5" /> : <ImageIcon className="size-2.5" />}
+                                            {tpl.type === "video" ? t("canvas.sidePanel.filterVideo") : t("canvas.sidePanel.filterImage")}
+                                        </span>
+                                        <span className="truncate text-xs font-semibold" style={{ color: theme.node.text }}>
+                                            {tpl.title}
+                                        </span>
+                                    </div>
+                                    <div className="relative z-10 flex items-center gap-0.5 opacity-0 transition duration-150 group-hover:opacity-100">
+                                        <button
+                                            type="button"
+                                            className="grid size-6 place-items-center rounded-md text-stone-500 transition hover:bg-black/5 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200"
+                                            onClick={() => copyText(tpl.prompt, t("canvas.sidePanel.promptCopied"))}
+                                            title={t("canvas.imageTools.copyPrompt")}
+                                        >
+                                            <Copy className="size-3" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="grid size-6 place-items-center rounded-md text-stone-500 transition hover:bg-black/5 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200"
+                                            onClick={() => openEditModal(tpl)}
+                                            title={t("canvas.sidePanel.editTemplate")}
+                                        >
+                                            <Edit3 className="size-3" />
+                                        </button>
+                                        <Popconfirm
+                                            title={t("canvas.sidePanel.deleteTemplateConfirm")}
+                                            okText={t("canvas.sidePanel.remove")}
+                                            cancelText={t("common.cancel")}
+                                            okButtonProps={{ danger: true }}
+                                            onConfirm={() => {
+                                                removeTemplate(tpl.id);
+                                                message.success(t("common.deleted"));
+                                            }}
+                                        >
+                                            <button
+                                                type="button"
+                                                className="grid size-6 place-items-center rounded-md text-stone-500 transition hover:bg-black/5 hover:text-red-500 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-red-400"
+                                                title={t("canvas.sidePanel.remove")}
+                                            >
+                                                <Trash2 className="size-3" />
+                                            </button>
+                                        </Popconfirm>
+                                    </div>
+                                </div>
+                                <p className="line-clamp-3 text-[11px] leading-relaxed opacity-75">{tpl.prompt}</p>
+                                {tpl.tags && tpl.tags.length > 0 ? (
+                                    <div className="mt-1.5 flex flex-wrap gap-1">
+                                        {tpl.tags.map((tag) => (
+                                            <span key={tag} className="rounded px-1.5 py-0.2 text-[9px] opacity-60" style={{ background: theme.toolbar.activeBg }}>
+                                                {tag}
+                                            </span>
+                                        ))}
+                                    </div>
+                                ) : null}
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <div className="flex flex-col items-center justify-center pt-12">
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={templates.length === 0 ? t("canvas.sidePanel.noTemplates") : t("canvas.sidePanel.noMatchingTemplates")} />
+                        {templates.length === 0 ? (
+                            <Popconfirm title={t("canvas.sidePanel.resetDefaultsConfirm")} onConfirm={() => resetToDefaults()}>
+                                <button
+                                    type="button"
+                                    className="mt-3 flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold opacity-70 transition hover:opacity-100"
+                                    style={{ borderColor: theme.toolbar.border, color: theme.node.text }}
+                                >
+                                    <RotateCcw className="size-3" />
+                                    {t("canvas.sidePanel.resetDefaults")}
+                                </button>
+                            </Popconfirm>
+                        ) : null}
+                    </div>
+                )}
+            </div>
+
+            <Modal
+                title={editingTemplate ? t("canvas.sidePanel.editTemplate") : t("canvas.sidePanel.createTemplate")}
+                open={modalOpen}
+                onCancel={() => setModalOpen(false)}
+                onOk={handleSaveTemplate}
+                okText={t("common.save")}
+                cancelText={t("common.cancel")}
+                centered
+            >
+                <div className="space-y-4 py-2">
+                    {selectedMediaNode && !editingTemplate ? (
+                        <div className="flex items-center justify-between rounded-lg bg-black/5 p-2 text-xs dark:bg-white/5">
+                            <span className="truncate opacity-75">{selectedMediaNode.title || (selectedMediaNode.type === CanvasNodeType.Video ? t("canvas.sidePanel.videoNode") : t("canvas.sidePanel.imageNode"))}</span>
+                            <button type="button" onClick={handlePrefillFromSelected} className="shrink-0 font-medium text-blue-500 hover:underline">
+                                {t("canvas.sidePanel.prefillFromSelected")}
+                            </button>
+                        </div>
+                    ) : null}
+
+                    <div>
+                        <div className="mb-1 block text-xs font-semibold text-stone-500 dark:text-stone-400">{t("canvas.sidePanel.templateType")}</div>
+                        <Radio.Group
+                            value={formType}
+                            onChange={(e) => setFormType(e.target.value)}
+                            options={[
+                                { label: t("canvas.sidePanel.imageNode"), value: "image" },
+                                { label: t("canvas.sidePanel.videoNode"), value: "video" },
+                            ]}
+                            optionType="button"
+                            buttonStyle="solid"
+                        />
+                    </div>
+
+                    <div>
+                        <div className="mb-1 block text-xs font-semibold text-stone-500 dark:text-stone-400">{t("canvas.sidePanel.templateTitle")}</div>
+                        <Input placeholder={t("canvas.sidePanel.templateTitle")} value={formTitle} onChange={(e) => setFormTitle(e.target.value)} />
+                    </div>
+
+                    <div>
+                        <div className="mb-1 block text-xs font-semibold text-stone-500 dark:text-stone-400">{t("canvas.sidePanel.templatePrompt")}</div>
+                        <Input.TextArea rows={4} placeholder={t("canvas.sidePanel.templatePrompt")} value={formPrompt} onChange={(e) => setFormPrompt(e.target.value)} />
+                    </div>
+
+                    <div>
+                        <div className="mb-1 block text-xs font-semibold text-stone-500 dark:text-stone-400">{t("canvas.sidePanel.templateTags")}</div>
+                        <Select mode="tags" className="w-full" placeholder={t("canvas.sidePanel.templateTagsPlaceholder")} value={formTags} onChange={setFormTags} />
+                    </div>
+                </div>
+            </Modal>
+        </div>
+    );
+});
