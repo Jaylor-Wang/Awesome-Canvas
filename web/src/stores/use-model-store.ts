@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { devtools, persist } from "zustand/middleware";
 import { type ModelCapability, type ModelChannel, type ChannelModel, guessCapability, resolveModelChannel, modelOptionName, modelOptionsFromChannels } from "./use-channel-store";
 
 export type ReasoningEffort = "auto" | "low" | "medium" | "high" | "xhigh";
@@ -106,35 +106,38 @@ export function isAiConfigReady(channels: ModelChannel[], model: string) {
 }
 
 export const useModelStore = create<ModelStore>()(
-    persist(
-        (set) => ({
-            ...defaultModelConfig,
-            updateModelConfig: (key, value) =>
-                set((state) => ({
-                    ...state,
-                    [key]: value,
-                })),
-            setModelConfig: (partial) =>
-                set((state) => ({
-                    ...state,
-                    ...partial,
-                })),
-        }),
-        {
-            name: MODEL_STORE_KEY,
-            merge: (persisted, current) => {
-                const persistedState = (persisted || {}) as Partial<ModelConfigState>;
-                return {
-                    ...current,
-                    ...persistedState,
-                    imageModel: persistedState.imageModel || persistedState.model || current.imageModel,
-                    textModel: persistedState.textModel || persistedState.model || current.textModel,
-                    audioModel: persistedState.audioModel || current.audioModel,
-                    videoModel: persistedState.videoModel || current.videoModel,
-                    reasoningEffort: persistedState.reasoningEffort || "auto",
-                    videoMode: persistedState.videoMode === "reference" ? "reference" : "frames",
-                };
+    devtools(
+        persist(
+            (set) => ({
+                ...defaultModelConfig,
+                updateModelConfig: (key, value) =>
+                    set((state) => ({
+                        ...state,
+                        [key]: value,
+                    })),
+                setModelConfig: (partial) =>
+                    set((state) => ({
+                        ...state,
+                        ...partial,
+                    })),
+            }),
+            {
+                name: MODEL_STORE_KEY,
+                merge: (persisted, current) => {
+                    const persistedState = (persisted || {}) as Partial<ModelConfigState>;
+                    return {
+                        ...current,
+                        ...persistedState,
+                        imageModel: persistedState.imageModel || persistedState.model || current.imageModel,
+                        textModel: persistedState.textModel || persistedState.model || current.textModel,
+                        audioModel: persistedState.audioModel || current.audioModel,
+                        videoModel: persistedState.videoModel || current.videoModel,
+                        reasoningEffort: persistedState.reasoningEffort || "auto",
+                        videoMode: persistedState.videoMode === "reference" ? "reference" : "frames",
+                    };
+                },
             },
-        },
+        ),
+        { name: "ModelStore", enabled: import.meta.env.DEV },
     ),
 );

@@ -18,8 +18,8 @@ export enum CanvasNodeType {
     Group = "group",
 }
 
-// Node types are open strings: built-ins use CanvasNodeType and plugins use "<pluginId>:<name>".
-export type CanvasNodeTypeId = CanvasNodeType | (string & {});
+// Node types: built-in CanvasNodeType.
+export type CanvasNodeTypeId = CanvasNodeType;
 
 export type CanvasNodeStatus = "idle" | "success" | "loading" | "error";
 export type CanvasGenerationMode = "text" | "image" | "video" | "audio";
@@ -164,3 +164,20 @@ export type ContextMenuState =
           y: number;
           connectionId: string;
       };
+
+export type CanvasNodeResource = { kind: "image" | "video" | "audio" | "text"; text?: string; url?: string };
+
+export type CanvasNodeDefinition = {
+    type: CanvasNodeTypeId;
+    title: string;
+    icon: React.ReactNode;
+    description?: string;
+    defaultSize: { width: number; height: number };
+    defaultMetadata?: CanvasNodeMetadata;
+    minimapColor?: string;
+    showInCreateMenu?: boolean;
+    hasSourceHandle?: boolean;
+    hidePanel?: boolean;
+    keepAspectRatio?: (node: CanvasNodeData) => boolean;
+    resource?: (node: CanvasNodeData) => CanvasNodeResource | null;
+};

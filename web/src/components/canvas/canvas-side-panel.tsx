@@ -1,7 +1,6 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { App, Empty, Input, Modal, Popconfirm, Radio, Select, Tag } from "antd";
 import { Check, ChevronRight, Copy, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
-import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
@@ -20,7 +19,6 @@ import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import type { InsertAssetPayload } from "./asset-picker-modal";
 
 const PANEL_MOTION_SECONDS = CANVAS_SIDE_PANEL_MOTION_MS / 1000;
-const PANEL_EASE = [0.22, 1, 0.36, 1] as const;
 
 type PanelTab = "canvas" | "assets" | "templates";
 type Props = {
@@ -81,20 +79,30 @@ export function CanvasSidePanel({ nodes, selectedNodeIds, onFocusNode, onPreview
 
     if (!panelMounted) return null;
 
+    const transitionStyle = resizing ? undefined : `width ${PANEL_MOTION_SECONDS}s cubic-bezier(0.22, 1, 0.36, 1), opacity ${PANEL_MOTION_SECONDS}s cubic-bezier(0.22, 1, 0.36, 1)`;
+    const asideTransitionStyle = resizing ? undefined : `transform ${PANEL_MOTION_SECONDS}s cubic-bezier(0.22, 1, 0.36, 1)`;
+
     return (
-        <motion.div
+        <div
             className="relative z-[60] flex h-full shrink-0"
-            initial={{ width: 0, opacity: 0 }}
-            animate={{ width: panelOpen ? width + 1 : 0, opacity: panelOpen ? 1 : 0 }}
-            transition={{ duration: resizing ? 0 : PANEL_MOTION_SECONDS, ease: PANEL_EASE }}
-            style={{ overflow: "clip", pointerEvents: panelClosing ? "none" : undefined }}
+            style={{
+                width: panelOpen ? width + 1 : 0,
+                opacity: panelOpen ? 1 : 0,
+                overflow: "clip",
+                pointerEvents: panelClosing ? "none" : undefined,
+                transition: transitionStyle,
+            }}
         >
-            <motion.aside
+            <aside
                 className="relative flex h-full shrink-0 flex-col overflow-hidden border-r"
-                initial={{ x: -48 }}
-                animate={{ x: panelClosing ? -28 : 0 }}
-                transition={{ duration: resizing ? 0 : PANEL_MOTION_SECONDS, ease: PANEL_EASE }}
-                style={{ width, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+                style={{
+                    width,
+                    transform: panelClosing ? "translateX(-28px)" : "translateX(0)",
+                    transition: asideTransitionStyle,
+                    background: theme.toolbar.panel,
+                    borderColor: theme.toolbar.border,
+                    color: theme.node.text,
+                }}
                 data-canvas-no-zoom
             >
                 <div className="flex items-center gap-4 px-4 pt-3.5">
@@ -112,8 +120,8 @@ export function CanvasSidePanel({ nodes, selectedNodeIds, onFocusNode, onPreview
                     )}
                 </div>
                 <button type="button" className="absolute inset-y-0 right-0 z-40 w-4 translate-x-1/2 cursor-col-resize" onPointerDown={startResize} aria-label={t("canvas.sidePanel.resize")} />
-            </motion.aside>
-        </motion.div>
+            </aside>
+        </div>
     );
 }
 
@@ -121,7 +129,7 @@ function TabButton({ label, active, theme, onClick }: { label: string; active: b
     return (
         <button type="button" onClick={onClick} className="relative pb-1.5 text-sm font-semibold transition-opacity" style={{ color: theme.node.text, opacity: active ? 1 : 0.45 }}>
             {label}
-            {active ? <motion.span layoutId="sidePanelTabIndicator" className="absolute inset-x-0 -bottom-px h-0.5 rounded-full" style={{ background: theme.toolbar.activeText }} transition={{ type: "spring", stiffness: 500, damping: 34 }} /> : null}
+            {active ? <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full transition-all duration-200" style={{ background: theme.toolbar.activeText }} /> : null}
         </button>
     );
 }

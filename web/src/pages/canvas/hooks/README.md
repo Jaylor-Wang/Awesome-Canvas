@@ -11,8 +11,7 @@
 
 ### 交互与生成
 - **use-mcp-bridge.ts**: MCP 网关 WebSocket 桥接、外部工具调用与 Undo 快照
-- **use-plugin-host.tsx**: 插件宿主环境与上下文
-
+- **use-canvas-file-import.ts**: 媒体文件拖拽上传与系统剪贴板（图片/文本）导入封装
 ### 性能优化
 - **use-stable-node-callbacks.ts**: 稳定化节点回调引用，减少不必要的重渲染
 - **use-viewport-culling.ts**: 视口裁剪，仅渲染可见节点（100+ 节点场景性能提升 30%+）

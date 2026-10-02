@@ -35,6 +35,18 @@ export async function createImageThumbnail(blob: Blob, maxEdge = CANVAS_IMAGE_PR
         return undefined;
     }
 
+    if (typeof OffscreenCanvas !== "undefined") {
+        const offscreen = new OffscreenCanvas(width, height);
+        const context = offscreen.getContext("2d");
+        if (!context) {
+            bitmap.close();
+            return undefined;
+        }
+        context.drawImage(bitmap, 0, 0, width, height);
+        bitmap.close();
+        return offscreen.convertToBlob({ type: "image/webp", quality: 0.86 });
+    }
+
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;

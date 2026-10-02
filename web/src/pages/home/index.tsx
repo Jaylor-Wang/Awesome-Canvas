@@ -4,6 +4,7 @@ import { Button } from "antd";
 import { useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 
+import { preloadRoute } from "@/lib/route-preload";
 import { navigationTools } from "@/constant/navigation-tools";
 
 function Highlighter({ action, color, children }: { action: "highlight" | "underline"; color: string; children?: ReactNode }) {
@@ -35,15 +36,31 @@ export default function IndexPage() {
                         <Trans i18nKey="home.description" components={{ canvas: <Highlighter action="underline" color="#FF9800" />, content: <Highlighter action="highlight" color="#87CEFA" /> }} />
                     </p>
                     <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-                        <Button type="primary" size="large" onClick={() => navigate(`/${primaryTool.slug}`)} icon={<ArrowRight className="size-4" />} iconPlacement="end">
+                        <Button
+                            type="primary"
+                            size="large"
+                            onClick={() => navigate(`/${primaryTool.slug}`)}
+                            onMouseEnter={() => {
+                                preloadRoute.canvas();
+                                preloadRoute.canvasProject();
+                            }}
+                            icon={<ArrowRight className="size-4" />}
+                            iconPlacement="end"
+                        >
                             {t("home.start")}
                         </Button>
-                        <Button size="large" onClick={() => navigate("/canvas")}>
+                        <Button
+                            size="large"
+                            onClick={() => navigate("/canvas")}
+                            onMouseEnter={() => {
+                                preloadRoute.canvas();
+                                preloadRoute.canvasProject();
+                            }}
+                        >
                             {t("home.openCanvas")}
                         </Button>
                     </div>
                 </div>
-
             </section>
         </main>
     );

@@ -1,26 +1,19 @@
-import crypto from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { logger } from "../utils/logger.js";
+import { BaseBridge } from "./base-bridge.js";
 
-export type SseEventHandler = (clientId: string, res: ServerResponse) => void;
+export type SseConnectHandler = (clientId: string, res: ServerResponse) => void;
 
 /**
  * SSE Bridge - 管理 Server-Sent Events 客户端连接与事件推送。
  * 职责：SSE 连接建立、心跳保活、事件广播。
  */
-export class SseBridge {
-    private clients = new Map<string, ServerResponse>();
-    private connectHandlers: SseEventHandler[] = [];
-    private disconnectHandlers: SseEventHandler[] = [];
+export class SseBridge extends BaseBridge<ServerResponse> {
+    private connectHandlers: SseConnectHandler[] = [];
 
     /** 注册连接事件监听器 */
-    onConnect(handler: SseEventHandler) {
+    onConnect(handler: SseConnectHandler) {
         this.connectHandlers.push(handler);
-    }
-
-    /** 注册断开事件监听器 */
-    onDisconnect(handler: SseEventHandler) {
-        this.disconnectHandlers.push(handler);
     }
 
     /** 建立 SSE 连接 */
@@ -60,12 +53,14 @@ export class SseBridge {
 
             if (statusOnly || this.clients.get(clientId) !== res) return;
             this.clients.delete(clientId);
-            this.disconnectHandlers.forEach((handler) => handler(clientId, res));
+            this.notifyDisconnect(clientId);
         });
 
         if (!statusOnly) {
             // 触发连接回调
-            this.connectHandlers.forEach((handler) => handler(clientId, res));
+            this.connectHandlers.forEach((handler) => {
+                handler(clientId, res);
+            });
         }
     }
 
@@ -100,20 +95,6 @@ export class SseBridge {
         res.write(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
     }
 
-    /** 获取客户端连接状态 */
-    has(clientId: string): boolean {
-        return this.clients.has(clientId);
-    }
-
-    /** 获取所有连接的客户端 ID */
-    getClientIds(): string[] {
-        return Array.from(this.clients.keys());
-    }
-
-    /** 获取连接数 */
-    get size(): number {
-        return this.clients.size;
-    }
 
     /** 关闭所有连接 */
     closeAll() {

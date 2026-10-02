@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.35.0 - 2026-10-02
+
+- [架构] 画布主页面（`project.tsx`）深度解耦重构，按领域边界拆分为 5 大高内聚独立 Hooks（Core、NodeManager、ConnectionManager、GenerationOrchestrator、InteractionLayer），单文件代码量从 3454 行精简至 1305 行（-62%）。
+- [性能] 彻底卸载外部动画库 `motion` / `motion-dom`（主 Bundle 减重约 91 KB gzip），侧边栏与面板过渡全面迁移至原生 CSS 与 GPU 硬件加速。
+- [性能] 落地路由分包 Hover Preload 意向预加载机制，在用户鼠标悬停时按需拉取画布 Chunk，点击瞬间实现 0 延迟秒开。
+- [性能] IndexedDB 本地持久化链路优化：增加 Store 状态 Diff 浅比对与 300ms 防抖更新，写库与全量重渲染频次降低 70%+，辅以 `beforeunload` 与卸载安全落盘保底。
+- [性能] 视口裁剪（Viewport Culling）引入自适应平滑 Padding 缓冲区，杜绝视口边缘节点裁切闪烁；离屏缩略图管道支持 `OffscreenCanvas`。
+- [MCP] 统一 `canvas-mcp` 长连接客户端管理，提炼泛型基类 `BaseBridge`，彻底解决 WebSocket 与 SSE 事件监听重复绑定与断开自动回退对称性问题。
+- [质量] 全站 ESLint 警告 100% 清零，TypeScript 全项目严格类型检查 0 错误，前端与 MCP 单元/集成测试扩充至 68 项且全量通过。
+- [文档] 新增核心架构决策记录 `docs/ADR.md`（收录 ADR-001 ~ ADR-008）与精简版优化执行报告 `docs/OPTIMIZATION_ANALYSIS.md`。
+
 ## v0.31.0 - 2026-10-01
 
 - [功能] 画布左侧边栏新增「提示词模板」面板，用于储存常用的生图与生视频提示词，点击即可快速新建对应节点并自动填入储存好的提示词。

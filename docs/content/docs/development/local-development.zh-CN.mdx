@@ -33,8 +33,28 @@ http://localhost:3000
 bun run dev
 ```
 
+## 4. 前端架构与分层设计
+
+为了保障复杂画布的高性能与高可维护性，前端核心模块遵循领域驱动设计（DDD）与代码分割最佳实践：
+
+- **画布领域拆解（5 大核心领域 Hooks）**：
+  - `useCanvasCore`：视口变换矩阵（$x, y, k$）、缩放阻尼、视口居中聚焦与屏幕/世界坐标双向映射。
+  - `useCanvasNodeManager`：节点 CRUD、分组与解构（`groupSelection`/`ungroupSelection`）、节点克隆及切图/超分/多视角/视频抽帧等多媒体微调。
+  - `useCanvasConnectionManager`：连线增删、端点吸附、拓扑关系索引缓存（`configInputsById`、`mentionReferencesByNodeId`）与关联高亮计算。
+  - `useCanvasGenerationOrchestrator`：多模态（图像/视频/音频/文本）生成编排、任务异步轮询、批量扩缩与 `AbortController` 级联取消。
+  - `useCanvasInteractionLayer`：画布平移、多选框选碰撞、节点拖拽吸附入组与全局键盘快捷键分发。
+  - `useCanvasFileImport`：文件拖入、剪贴板读取与节点导入。
+  - `project.tsx`：收敛为纯装配外壳，负责状态初始化、外层弹窗挂载与 UI 布局渲染。
+- **代码分割与 Hover 预加载**：
+  - 全站二级页面严格遵循 `React.lazy()` 懒加载代码分割，重型画布被隔离为独立 chunk（约 96 KB gzip）。
+  - 接入 `preloadRoute`（`web/src/lib/route-preload.ts`），当用户鼠标悬停在顶栏标签、首页行动按钮或工程卡片时提前静默预取，点击时 0 延迟秒开。
+- **MCP 全双工网关抽象**：
+  - 服务端提炼 `BaseBridge<TConnection>` 泛型基类，统一 WebSocket 与 SSE 长连接心跳保活、连接池管理及对称断连回退。
+
 ## 常见场景
 
-- 改画布、页面和交互：主要看 `web/`
-- 改提示词缓存：主要看 `web/src/services/api/prompts.ts`
+- 改画布核心交互与逻辑：主要看 `web/src/pages/canvas/hooks/`
+- 改画布主页面布局：主要看 `web/src/pages/canvas/project.tsx`
+- 改提示词模板与缓存：主要看 `web/src/stores/use-prompt-template-store.ts`
+- 改 MCP 长连接网关：主要看 `canvas-mcp/src/canvas/`
 - 改文档站内容：主要看 `docs/content/docs/`

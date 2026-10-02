@@ -25,6 +25,13 @@ jobs:
       - name: Install dependencies
         working-directory: web
         run: npm install --legacy-peer-deps
+      - name: Run typecheck
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Run unit tests
+        working-directory: web
+        run: npm test -- --run
 
       - name: Build web application
         working-directory: web

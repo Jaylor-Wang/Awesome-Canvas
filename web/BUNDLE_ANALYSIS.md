@@ -86,3 +86,23 @@
 | **主入口 Gzip 体积** | 950.95 KB | **568.12 KB** | **压缩包缩减 382.83 KB (-40.3%)** |
 | **CodeMirror 编辑器独立 Chunk** | 包含在主入口 | **515.96 KB** (Gzip 173.43 KB) | 完全剥离至按需异步加载 |
 | **画布工程独立 Chunk (`project-*.js`)** | 包含在主入口 | **478.88 KB** (Gzip 142.34 KB) | 独立按需分包 |
+
+---
+
+## 6. Phase 1 Bundle 深度优化与分块实测 (2026-10-01 落地)
+
+### 6.1 落地优化项
+1. **消除动态导入冲突**：将 `canvas-node-generation.ts` 和 `use-asset-store.ts` 中混用的动态 `import()` 收敛为标准静态导入，消除 Rollup 重复打包与不可预测 Chunk 泄露。
+2. **彻底移除 motion 依赖**：将 `canvas-side-panel.tsx` 中侧边栏展开/收起过渡替换为原生 CSS 过渡，完全卸载 `motion` 依赖包（-4 packages）。
+3. **二级路由按需分包补齐**：恢复 `router.tsx` 页面级 `React.lazy` + `<Suspense fallback={null}>`，将 3450 行的画布核心 `project.tsx` 及各个子工作台剥离为按需 Chunk。
+4. **Ant Design 专属 Vendor 缓存块**：在 Vite `build.rollupOptions.output.manualChunks` 中将 `antd`、`@ant-design` 与 `@rc-component` 独立打包为 `vendor-antd.js`，实现浏览器长期强缓存。
+
+### 6.2 最终优化对比
+
+| 指标 | 优化前 (主分支初始) | Phase 1 优化后 | 收益 |
+|---|---|---|---|
+| **首屏主应用入口 Chunk (`index-*.js`)** | 2,458.42 kB | **631.17 kB** | **减少 1,827.25 kB (-74.3%)** |
+| **主入口 Gzip 压缩体积** | 783.12 kB | **207.69 kB** | **缩减 575.43 kB (-73.5%)** |
+| **画布工程独立 Chunk (`project-*.js`)** | 打包在主入口 | **332.62 kB** (Gzip 93.38 kB) | 独立异步按需分包 |
+| **UI 库独立缓存 Chunk (`vendor-antd-*.js`)** | 打包在主入口 | **1,228.30 kB** (Gzip 401.75 kB) | 独立长期 HTTP 强缓存 |
+| **motion 依赖包** | 280 kB (Gzip 91 kB) | **0 kB (完全移除)** | 消除冗余运行时与内存占用 |

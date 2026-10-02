@@ -48,27 +48,25 @@ export class CanvasSession {
             if (data.ok === false) payload.error = String(data.error || "tool failed");
             this.toolDispatcher.resolveResult(clientId, payload);
         });
-        this.wsBridge.onDisconnect((clientId) => {
-            this.stateManager.delete(clientId);
-            this.toolDispatcher.clearClient(clientId);
-        });
-
+        this.wsBridge.onDisconnect((clientId) => this.handleClientDisconnect(clientId));
         this.sseBridge.onConnect((clientId) => {
             if (!this.clientFocusOrder.has(clientId)) this.clientFocusOrder.set(clientId, 0);
             if (!this.stateManager.getActiveClientId()) {
-                this.stateManager.setActive(clientId);
-                this.clientFocusOrder.set(clientId, ++this.focusSequence);
+                this.setFocus(clientId);
             }
         });
-        this.sseBridge.onDisconnect((clientId) => {
-            this.clientFocusOrder.delete(clientId);
-            this.stateManager.delete(clientId);
-            this.toolDispatcher.clearClient(clientId);
-            if (this.stateManager.getActiveClientId() === clientId) {
-                const remaining = this.sseBridge.getClientIds().sort((a, b) => (this.clientFocusOrder.get(b) || 0) - (this.clientFocusOrder.get(a) || 0))[0] || "";
-                this.stateManager.setActive(remaining);
-            }
-        });
+        this.sseBridge.onDisconnect((clientId) => this.handleClientDisconnect(clientId));
+    }
+
+    private handleClientDisconnect(clientId: string) {
+        this.clientFocusOrder.delete(clientId);
+        this.stateManager.delete(clientId);
+        this.toolDispatcher.clearClient(clientId);
+        if (this.stateManager.getActiveClientId() === clientId) {
+            const allClients = [...this.wsBridge.getClientIds(), ...this.sseBridge.getClientIds()];
+            const remaining = allClients.sort((a, b) => (this.clientFocusOrder.get(b) || 0) - (this.clientFocusOrder.get(a) || 0))[0] || "";
+            this.stateManager.setActive(remaining);
+        }
     }
 
     /** 获取当前目标网页的画布状态。 */
@@ -119,7 +117,7 @@ export class CanvasSession {
     /** 注册新的 WebSocket 客户端。 */
     registerWsClient(clientId: string, ws: WebSocket) {
         this.wsBridge.register(clientId, ws, AGENT_PROTOCOL_VERSION);
-        this.stateManager.setActive(clientId);
+        this.setFocus(clientId);
     }
 
     /** 注销 WebSocket 客户端。 */
@@ -131,6 +129,7 @@ export class CanvasSession {
     handleWsMessage(clientId: string, rawData: string | Buffer) {
         this.wsBridge.handleMessage(clientId, rawData);
     }
+
 
     /** 读取指定网页上报的画布，避免提炼时受最近焦点或其他标签页影响。 */
     canvasStateForClient(clientId: string) {

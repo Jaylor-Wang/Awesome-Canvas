@@ -10,3 +10,4 @@ description: 当前项目后续值得处理的事项
 - 本地 Agent 接入后续：按[本地 Agent 接入规划](/zh-CN/docs/progress/local-agent-integration-plan)把 Claude Code CLI Adapter 升级为 Claude Agent SDK Adapter，并完善工具队列体验。
 - 标准 MCP 接入规划后续：按[标准 MCP 架构与统一外部 Agent 控制规划](/zh-CN/docs/progress/mcp-server-architecture-plan)推进阶段二（轻量化 WebSocket 网关与全双工毫秒级响应）和阶段三（解耦瘦身与前端 MCP 协同监视器改造）。
 - Agent Skill 后续：补充网络检索安装、Skill 资源文件管理和可控的本地记忆沉淀。
+- 性能优化与架构解耦后续：Phase 1（技术债务清理与依赖瘦身）与 Phase 2（画布 5 大领域 Hooks 深度解耦、MCP BaseBridge 统一、IndexedDB 防抖批处理、Hover 秒开预加载）已 100% 落地交付；后续推进 Phase 3 性能精调（超大画布动态 Padding 裁剪、OffscreenCanvas 离屏图像处理线程、集成测试扩充，详见 `docs/OPTIMIZATION_ANALYSIS.md` 与 `docs/ADR.md`）。

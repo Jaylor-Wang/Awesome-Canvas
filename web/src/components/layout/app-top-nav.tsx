@@ -9,6 +9,7 @@ import { UserStatusActions } from "@/components/layout/user-status-actions";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 import { McpStatusIndicator } from "@/components/mcp/mcp-status-indicator";
+import { preloadRoute, type PreloadRouteKey } from "@/lib/route-preload";
 export function AppTopNav() {
     const { t } = useTranslation();
     const { pathname } = useLocation();
@@ -17,8 +18,6 @@ export function AppTopNav() {
     const hideHeader = /^\/canvas\/[^/]+/.test(pathname);
     const slug = pathname.split("/").filter(Boolean)[0];
     const activeToolSlug = navigationTools.some((tool) => tool.slug === slug) ? (slug as NavigationToolSlug) : undefined;
-
-
 
     return (
         <>
@@ -55,6 +54,14 @@ export function AppTopNav() {
                                         <Link
                                             key={tool.slug}
                                             to={`/${tool.slug}`}
+                                            onMouseEnter={() => {
+                                                if (tool.slug === "canvas") {
+                                                    preloadRoute.canvas();
+                                                    preloadRoute.canvasProject();
+                                                } else {
+                                                    preloadRoute[tool.slug as PreloadRouteKey]?.();
+                                                }
+                                            }}
                                             className={cn(
                                                 "relative flex h-14 shrink-0 items-center gap-2 text-sm leading-6 transition after:absolute after:inset-x-0 after:bottom-0 after:h-px",
                                                 active

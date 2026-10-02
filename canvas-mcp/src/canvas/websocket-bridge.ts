@@ -1,5 +1,6 @@
 import type { WebSocket } from "ws";
 import { logger } from "../utils/logger.js";
+import { BaseBridge } from "./base-bridge.js";
 
 export type WsMessageHandler = (clientId: string, data: Record<string, unknown>) => void;
 
@@ -7,15 +8,9 @@ export type WsMessageHandler = (clientId: string, data: Record<string, unknown>)
  * WebSocket Bridge - 管理 WebSocket 客户端连接与消息路由。
  * 职责：客户端注册、连接保活、消息解析与分发。
  */
-export class WebSocketBridge {
-    private clients = new Map<string, WebSocket>();
+export class WebSocketBridge extends BaseBridge<WebSocket> {
     private messageHandlers = new Map<string, WsMessageHandler>();
-    private disconnectHandlers: Array<(clientId: string) => void> = [];
 
-    /** 注册断开连接监听器 */
-    onDisconnect(handler: (clientId: string) => void) {
-        this.disconnectHandlers.push(handler);
-    }
     /** 注册消息处理器 */
     onMessage(action: string, handler: WsMessageHandler) {
         this.messageHandlers.set(action, handler);
@@ -45,9 +40,7 @@ export class WebSocketBridge {
         if (!this.clients.has(clientId)) return;
         this.clients.delete(clientId);
         logger.info("WebSocket client unregistered", { clientId });
-        for (const handler of this.disconnectHandlers) {
-            handler(clientId);
-        }
+        this.notifyDisconnect(clientId);
     }
 
     /** 处理来自客户端的消息 */
@@ -77,7 +70,7 @@ export class WebSocketBridge {
     /** 向指定客户端发送消息 */
     send(clientId: string, payload: unknown): boolean {
         const ws = this.clients.get(clientId);
-        if (!ws || ws.readyState !== 1) return false;
+        if (ws?.readyState !== 1) return false;
 
         try {
             ws.send(JSON.stringify(payload));
@@ -100,20 +93,5 @@ export class WebSocketBridge {
                 }
             }
         });
-    }
-
-    /** 获取客户端连接状态 */
-    has(clientId: string): boolean {
-        return this.clients.has(clientId);
-    }
-
-    /** 获取所有连接的客户端 ID */
-    getClientIds(): string[] {
-        return Array.from(this.clients.keys());
-    }
-
-    /** 获取连接数 */
-    get size(): number {
-        return this.clients.size;
     }
 }

@@ -19,7 +19,7 @@
 - **`canvas-mcp/`**：内置 MCP 服务端与全双工 WebSocket 网关，向外部智能体暴露标准原子工具与画布资源。
 - **`canvas-proxy/`**：可选本地 CORS 转发网关，仅在第三方 API 跨域限制时使用，非系统强依赖。
 - **`docs/`**：项目使用与架构文档。
-- **注**：本项目已全面拥抱标准 MCP 协议与内置原子节点，无 `plugins/` 目录，界面不保留文档外链与第三方插件安装面板。
+- **注**：本项目全面采用内置原子节点与标准 MCP 外部控制，无插件市场与第三方插件面板，不维护外部插件扩展包袱。
 
 ## 前端与画布 UI 规范
 
@@ -35,12 +35,17 @@
 
 ## MCP 规范
 
-- **标准协议统一**：外部智能体仅支持 **OMP** 与 **Claude Code CLI**，统一走标准 Model Context Protocol。不维护 Cursor、Claude Desktop、Cline、Windsurf 或其他客户端的配置、文档或私有插件。
-- **工具集分层**：
+- **标准协议与客户端生态**：
+  - 基于标准 Model Context Protocol（MCP）stdio 协议规范实现，底层通用兼容所有标准 MCP 客户端。
+  - 项目官方文档、调试脚本与工作流重点针对 **OMP** 与 **Claude Code CLI** 进行了深度优化与官方支持。
+- **双层架构与通信链路**：
+  - **常驻网关（Gateway）**：`canvas-mcp` 常驻服务默认监听 `127.0.0.1:17371`，前端画布通过全双工 WebSocket（`/canvas-bridge`）直连，实现毫秒级工具派发与状态同步。
+  - **Stdio 适配器**：外部 Agent 统一执行 `node <path>/canvas-mcp/dist/index.js mcp [--core]`，以 stdio 子进程方式运行并把指令桥接至常驻网关。
+- **工具集分层与资源直供**：
   - 默认场景主推 `--core` 精简核心工具集（10 个高频原子工具），防止大模型上下文膨胀与幻觉。
-  - 画布状态优先通过 MCP Resources（`canvas://current/state` 与 `canvas://current/selection`）直供，避免额外的 tool call 轮次消耗。
-- **全双工 WebSocket 网关**：前端与 `canvas-mcp` 优先通过全双工 WebSocket 长连接（`/canvas-bridge`）通信，实现毫秒级工具派发与状态同步；SSE 与 HTTP 仅作为平滑降级。
-- **写操作原子化与 Undo 保护**：外部 Agent 执行批量写入（`canvas_apply_ops`）时，前端必须记录前置快照并在顶栏提供 Undo 撤销条，撤销后即时回刷 Agent 缓存。
+  - 画布状态优先通过标准 MCP Resources（`canvas://current/state` 与 `canvas://current/selection`）由网关内存快照直供，避免额外的 tool call 轮次消耗。
+- **写操作原子化与 Undo 保护**：
+  - 外部 Agent 执行批量写入统一调用 `canvas_apply_ops`，前端自动保存前置快照并弹出更新提示（`message.info`），支持通过全局快捷键 `Ctrl+Z` 或顶栏历史菜单随时回滚，撤销后即时回刷 Agent 状态。
 
 ## 发版本与 Release 规范
 
@@ -51,6 +56,7 @@
 
 ## 项目注意事项
 
-- **纯本地安全**：当前画布工程、资产与 API Key 均存放于浏览器本地，直连 OpenAI 兼容接口，文档与对外说明不得虚构“已支持云同步”。
+- **纯本地单用户原则**：当前画布工程、资产与 API Key 均存放于浏览器本地，直连各模型提供商；严禁引入云同步、多租户、多人协同与 CRDT 状态漫游等复杂设计，坚守极致轻量的个人创作工作台定位。
+- **免插件系统包袱**：扩展能力统一收敛至标准 Model Context Protocol（MCP），严禁引入第三方前端插件市场、动态脚本沙箱或外部插件扩展体系。
 - **单用户环境尊重**：本地测试与排查时严禁关闭用户已打开的浏览器窗口或标签页。
 - **边界参数变更沟通**：新增或修改超时、重试、并发、文件体积等边界值前，必须向用户明确说明并取得确认。

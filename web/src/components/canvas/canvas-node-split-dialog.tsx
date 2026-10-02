@@ -67,7 +67,7 @@ export function CanvasNodeSplitDialog({ dataUrl, open, onClose, onConfirm }: { d
         setActive({ axis, index: lines.indexOf(spot) });
         setParams({ ...params, [key]: lines, rows: axis === "horizontal" ? lines.length + 1 : params.rows, columns: axis === "vertical" ? lines.length + 1 : params.columns });
     };
-    const deleteLine = () => {
+    const deleteLine = useCallback(() => {
         if (!active) return;
         pushHistory(historyRef, redoRef, params, setHistorySize, setRedoSize);
         setParams((current) => {
@@ -76,7 +76,7 @@ export function CanvasNodeSplitDialog({ dataUrl, open, onClose, onConfirm }: { d
             return { ...current, [key]: lines, rows: active.axis === "horizontal" ? lines.length + 1 : current.rows, columns: active.axis === "vertical" ? lines.length + 1 : current.columns };
         });
         setActive(null);
-    };
+    }, [active, params]);
     const startDrag = (axis: "horizontal" | "vertical", index: number, event: ReactPointerEvent) => {
         event.preventDefault();
         event.stopPropagation();
@@ -144,7 +144,7 @@ export function CanvasNodeSplitDialog({ dataUrl, open, onClose, onConfirm }: { d
         };
         window.addEventListener("keydown", handleKeyDown, true);
         return () => window.removeEventListener("keydown", handleKeyDown, true);
-    }, [active, open, params, redoSplit, undoSplit]);
+    }, [active, deleteLine, open, params, redoSplit, undoSplit]);
     const confirmParams = { ...params, horizontalLines, verticalLines, rows, columns };
 
     return (

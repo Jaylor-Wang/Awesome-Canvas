@@ -118,12 +118,6 @@ export function startHttpServer() {
         }
         const clientId = url.searchParams.get("clientId") || crypto.randomUUID();
         session.registerWsClient(clientId, ws);
-        ws.on("message", (data) => session.handleWsMessage(clientId, data as Buffer));
-        ws.on("close", () => session.unregisterWsClient(clientId));
-        ws.on("error", (error) => {
-            logger.warn("WebSocket client error", { clientId, error });
-            session.unregisterWsClient(clientId);
-        });
     });
 }
 

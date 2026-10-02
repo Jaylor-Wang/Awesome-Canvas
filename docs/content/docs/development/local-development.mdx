@@ -24,8 +24,28 @@ cd docs
 bun run dev
 ```
 
-Common locations:
+## Frontend Architecture & Layering
 
-- Canvas, pages, and interactions: `web/`
-- Prompt caching: `web/src/services/api/prompts.ts`
+To maintain high performance and code maintainability, the canvas module adheres to domain-driven design (DDD) and modern code-splitting practices:
+
+- **Canvas Domain Hooks (5 Specialized Layers)**:
+  - `useCanvasCore`: Viewport matrix transform ($x, y, k$), zoom damping, focal centering, and screen/world coordinate mapping.
+  - `useCanvasNodeManager`: Node CRUD, selection state, grouping/ungrouping (`groupSelection`/`ungroupSelection`), node cloning, and media actions (cropping, upscaling, angle variations, video frame capture).
+  - `useCanvasConnectionManager`: Connection creation/deletion, drop target snapping, topology index caching (`configInputsById`, `mentionReferencesByNodeId`), and connection highlighting.
+  - `useCanvasGenerationOrchestrator`: Multi-modal (image/video/audio/text) generation pipelines, asynchronous task polling, batch expansion, and cascading `AbortController` cancellation.
+  - `useCanvasInteractionLayer`: Panning, marquee selection collision detection, node drop-to-group snapping, and the global keyboard shortcut bus.
+  - `useCanvasFileImport`: Drag-and-drop file import and system clipboard integration.
+  - `project.tsx`: Assembles the domain hooks, top bar, side panels, and modal dialogs as a lightweight shell.
+- **Code Splitting & Hover Preload**:
+  - All secondary subpages strictly follow `React.lazy()` dynamic chunking, isolating the canvas engine into an independent chunk (~96 KB gzip).
+  - `preloadRoute` (`web/src/lib/route-preload.ts`): Silently prefetches target code chunks when the user hovers over navigation links, action buttons, or project cards, enabling sub-millisecond route transitions.
+- **Unified MCP Full-Duplex Gateway**:
+  - The `BaseBridge<TConnection>` generic base class unifies WebSocket and SSE client lifecycle tracking, heartbeat pings, and fallback stack mechanics.
+
+## Common Locations
+
+- Canvas core interactions and logic: `web/src/pages/canvas/hooks/`
+- Canvas page assembly and layout: `web/src/pages/canvas/project.tsx`
+- Prompt template management: `web/src/stores/use-prompt-template-store.ts`
+- MCP long-connection gateway: `canvas-mcp/src/canvas/`
 - Documentation content: `docs/content/docs/`

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Home, Images, Menu, PanelLeftClose, PanelLeftOpen, Plus, Redo2, Trash2, Undo2, Upload } from "lucide-react";
-import { Button, Dropdown, Modal, Tooltip } from "antd";
+import { Dropdown, Modal, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
 import { UserStatusActions } from "@/components/layout/user-status-actions";
@@ -164,7 +164,6 @@ function MenuLabel({ text, shortcut }: { text: string; shortcut: string }) {
         </span>
     );
 }
-
 
 function Shortcut({ keys, value }: { keys: string[]; value: string }) {
     return (

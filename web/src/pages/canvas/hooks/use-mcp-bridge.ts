@@ -23,6 +23,7 @@ export type McpBridgeParams = {
     connectionsRef: RefObject<CanvasConnection[]>;
     selectedNodeIdsRef: RefObject<Set<string>>;
     viewportRef: RefObject<ViewportTransform>;
+    historyPausedRef: RefObject<boolean>;
     generateNodeRef: GenerateNodeRef;
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
     setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
@@ -53,6 +54,8 @@ export function useMcpBridge(params: McpBridgeParams) {
         connectionsRef,
         selectedNodeIdsRef,
         viewportRef,
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        historyPausedRef,
         generateNodeRef,
         setNodes,
         setConnections,
@@ -106,9 +109,7 @@ export function useMcpBridge(params: McpBridgeParams) {
                 viewport: currentViewport,
             };
 
-            const generationOps = safeOps.filter(
-                (op): op is Extract<CanvasAgentOp, { type: "run_generation" }> => op.type === "run_generation" && Boolean(op.nodeId),
-            );
+            const generationOps = safeOps.filter((op): op is Extract<CanvasAgentOp, { type: "run_generation" }> => op.type === "run_generation" && Boolean(op.nodeId));
 
             const next = applyCanvasAgentOps(
                 before,
