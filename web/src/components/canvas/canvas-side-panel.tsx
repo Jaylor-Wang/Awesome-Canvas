@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { App, Empty, Input, Modal, Popconfirm, Radio, Select, Tag } from "antd";
-import { Check, ChevronRight, Copy, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
+import { Check, ChevronRight, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
@@ -9,7 +9,6 @@ import { getNodeDefinition } from "@/lib/canvas/node-registry";
 import { cn } from "@/lib/utils";
 import { uploadMediaFile } from "@/services/file-storage";
 import { previewUrlFor, subscribeImagePreviews, getImagePreviewRevision, uploadImage } from "@/services/image-storage";
-import { useCopyText } from "@/hooks/use-copy-text";
 import { useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
 import { usePromptTemplateStore, type PromptTemplate, type PromptTemplateType } from "@/stores/use-prompt-template-store";
 import { CANVAS_SIDE_PANEL_MAX_WIDTH, CANVAS_SIDE_PANEL_MIN_WIDTH, CANVAS_SIDE_PANEL_MOTION_MS, useCanvasSidePanelStore } from "@/stores/use-canvas-side-panel-store";
@@ -537,7 +536,6 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
 }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
-    const copyText = useCopyText();
     const templates = usePromptTemplateStore((state) => state.templates);
     const addTemplate = usePromptTemplateStore((state) => state.addTemplate);
     const updateTemplate = usePromptTemplateStore((state) => state.updateTemplate);
@@ -546,7 +544,6 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
 
     const [keyword, setKeyword] = useState("");
     const [typeFilter, setTypeFilter] = useState<TemplateFilterType>("all");
-    const [activeTag, setActiveTag] = useState<string>("all");
     const [modalOpen, setModalOpen] = useState(false);
     const [editingTemplate, setEditingTemplate] = useState<PromptTemplate | null>(null);
 
@@ -565,27 +562,15 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
         return node;
     }, [nodes, selectedNodeIds]);
 
-    // Available tags across all templates
-    const allTags = useMemo(() => {
-        const set = new Set<string>();
-        for (const tpl of templates) {
-            if (tpl.tags) {
-                for (const tag of tpl.tags) set.add(tag);
-            }
-        }
-        return Array.from(set);
-    }, [templates]);
-
     // Filtered templates
     const filtered = useMemo(() => {
         const query = keyword.trim().toLowerCase();
         return templates.filter((tpl) => {
             if (typeFilter !== "all" && tpl.type !== typeFilter) return false;
-            if (activeTag !== "all" && !tpl.tags?.includes(activeTag)) return false;
             if (!query) return true;
             return tpl.title.toLowerCase().includes(query) || tpl.prompt.toLowerCase().includes(query) || Boolean(tpl.tags?.some((tag) => tag.toLowerCase().includes(query)));
         });
-    }, [templates, typeFilter, activeTag, keyword]);
+    }, [templates, typeFilter, keyword]);
 
     const openAddModal = () => {
         setEditingTemplate(null);
@@ -712,19 +697,6 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
                 </button>
             </div>
 
-            {allTags.length > 0 ? (
-                <div className="flex flex-wrap gap-1 px-3 pb-2">
-                    <Tag.CheckableTag checked={activeTag === "all"} className={cn("prompt-filter-tag !text-[11px]", activeTag === "all" && "is-active")} onChange={() => setActiveTag("all")}>
-                        {t("common.all")}
-                    </Tag.CheckableTag>
-                    {allTags.map((tag) => (
-                        <Tag.CheckableTag key={tag} checked={activeTag === tag} className={cn("prompt-filter-tag !text-[11px]", activeTag === tag && "is-active")} onChange={() => setActiveTag((prev) => (prev === tag ? "all" : tag))}>
-                            {tag}
-                        </Tag.CheckableTag>
-                    ))}
-                </div>
-            ) : null}
-
             <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
                 {filtered.length > 0 ? (
                     <div className="space-y-2">
@@ -754,14 +726,18 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
                                             {tpl.title}
                                         </span>
                                     </div>
-                                    <div className="relative z-10 flex items-center gap-0.5 opacity-0 transition duration-150 group-hover:opacity-100">
+                                    <div className="relative z-10 flex shrink-0 items-center gap-0.5 opacity-0 transition duration-150 group-hover:opacity-100">
                                         <button
                                             type="button"
-                                            className="grid size-6 place-items-center rounded-md text-stone-500 transition hover:bg-black/5 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200"
-                                            onClick={() => copyText(tpl.prompt, t("canvas.sidePanel.promptCopied"))}
-                                            title={t("canvas.imageTools.copyPrompt")}
+                                            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-stone-600 transition hover:bg-black/5 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleCardClick(tpl);
+                                            }}
+                                            title={t("canvas.sidePanel.createNode")}
                                         >
-                                            <Copy className="size-3" />
+                                            <Plus className="size-3" />
+                                            <span>{t("canvas.sidePanel.createNode")}</span>
                                         </button>
                                         <button
                                             type="button"

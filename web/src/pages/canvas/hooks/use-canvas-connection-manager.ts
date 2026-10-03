@@ -112,7 +112,10 @@ export function useCanvasConnectionManager({
     // 从连线端点新建节点并自动建立连接
     const createConnectedNode = useCallback(
         (type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Config | CanvasNodeType.Video | CanvasNodeType.Audio, pending: PendingConnectionCreate) => {
-            const metadata = type === CanvasNodeType.Config ? { model: effectiveConfig.imageModel || effectiveConfig.model, size: effectiveConfig.size, count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count) } : undefined;
+            const metadata =
+                type === CanvasNodeType.Config
+                    ? { generationMode: "text" as const, model: effectiveConfig.textModel || effectiveConfig.model, size: effectiveConfig.size, count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count) }
+                    : undefined;
             const newNode = createCanvasNode(type, pending.position, metadata);
             const connection = normalizeConnection(pending.connection.nodeId, newNode.id, [...nodesRef.current, newNode], pending.connection.handleType);
             if (!connection) {
@@ -133,6 +136,7 @@ export function useCanvasConnectionManager({
             effectiveConfig.imageModel,
             effectiveConfig.model,
             effectiveConfig.size,
+            effectiveConfig.textModel,
             message,
             nodesRef,
             setConnecting,

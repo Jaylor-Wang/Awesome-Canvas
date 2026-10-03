@@ -46,12 +46,12 @@ export const defaultModelConfig: ModelConfigState = {
     videoMode: "frames",
     systemPrompt: "",
     reasoningEffort: "auto",
-    models: ["default::gpt-image-2", "default::grok-imagine-video", "default::gpt-5.5", "default::gpt-4o-mini-tts"],
+    models: ["default::gpt-5.5", "default::gpt-image-2", "default::grok-imagine-video", "default::gpt-4o-mini-tts"],
     quality: "auto",
-    size: "1:1",
+    size: "16:9",
     background: "",
     count: "1",
-    canvasImageCount: "3",
+    canvasImageCount: "1",
 };
 
 export const MODEL_STORE_KEY = "infinite-canvas:model_config_store";
@@ -134,6 +134,8 @@ export const useModelStore = create<ModelStore>()(
                         videoModel: persistedState.videoModel || current.videoModel,
                         reasoningEffort: persistedState.reasoningEffort || "auto",
                         videoMode: persistedState.videoMode === "reference" ? "reference" : "frames",
+                        size: !persistedState.size || persistedState.size === "1:1" ? current.size : persistedState.size,
+                        canvasImageCount: !persistedState.canvasImageCount || persistedState.canvasImageCount === "3" ? current.canvasImageCount : persistedState.canvasImageCount,
                     };
                 },
             },

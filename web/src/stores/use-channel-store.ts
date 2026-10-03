@@ -86,9 +86,9 @@ export const defaultChannels: ModelChannel[] = [
         apiKey: "",
         apiFormat: "openai",
         models: [
+            { name: "gpt-5.5", capability: "text" },
             { name: "gpt-image-2", capability: "image" },
             { name: "grok-imagine-video", capability: "video" },
-            { name: "gpt-5.5", capability: "text" },
             { name: "gpt-4o-mini-tts", capability: "audio" },
         ],
     },

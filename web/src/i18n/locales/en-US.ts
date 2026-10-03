@@ -511,6 +511,7 @@ export default {
             noMatchingTemplates: "No matching templates",
             searchTemplates: "Search templates",
             createNodeTooltip: "Click to create node with this prompt",
+            createNode: "Create Node",
             resetDefaults: "Reset to defaults",
             resetDefaultsConfirm: "Reset to default preset templates?",
             filter: { image: "Image", video: "Video", text: "Text", audio: "Audio", config: "Configuration", group: "Group" },

@@ -113,7 +113,8 @@ export function useCanvasNodeManager({
             const configMetadata =
                 type === CanvasNodeType.Config
                     ? {
-                          model: effectiveConfig.imageModel || effectiveConfig.model,
+                          generationMode: "text" as const,
+                          model: effectiveConfig.textModel || effectiveConfig.model,
                           size: effectiveConfig.size,
                           count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count),
                       }
@@ -127,7 +128,7 @@ export function useCanvasNodeManager({
             const wantsPanel = !definition?.hidePanel && isBuiltinType(type) && type !== CanvasNodeType.Text && type !== CanvasNodeType.Audio && type !== CanvasNodeType.Group;
             if (wantsPanel) setDialogNodeId(newNode.id);
         },
-        [effectiveConfig.canvasImageCount, effectiveConfig.count, effectiveConfig.imageModel, effectiveConfig.model, effectiveConfig.size, getCanvasCenter, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
+        [effectiveConfig.canvasImageCount, effectiveConfig.count, effectiveConfig.imageModel, effectiveConfig.model, effectiveConfig.size, effectiveConfig.textModel, getCanvasCenter, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     // 批量删除节点及关联连线

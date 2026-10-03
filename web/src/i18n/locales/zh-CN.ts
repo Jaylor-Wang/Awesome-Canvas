@@ -496,6 +496,7 @@ export default {
             noMatchingTemplates: "无匹配的提示词模板",
             searchTemplates: "搜索提示词模板",
             createNodeTooltip: "点击创建对应节点并填入提示词",
+            createNode: "创建节点",
             resetDefaults: "恢复默认预设",
             resetDefaultsConfirm: "确定恢复默认预设模板吗？",
             filter: { image: "图片", video: "视频", text: "文本", audio: "音频", config: "配置", group: "分组" },
