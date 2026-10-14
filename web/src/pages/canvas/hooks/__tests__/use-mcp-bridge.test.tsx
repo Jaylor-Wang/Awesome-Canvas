@@ -6,292 +6,320 @@ import { CanvasNodeType, type CanvasNodeData, type CanvasConnection, type Viewpo
 import { createMockNode, createMockConnection, createMockViewport } from "../../../../test/helpers";
 import * as canvasMcpApi from "../../../../services/api/canvas-mcp";
 
+const mockNavigate = vi.fn();
 vi.mock("react-router-dom", () => ({
-  useNavigate: () => vi.fn(),
+    useNavigate: () => mockNavigate,
 }));
 
 vi.mock("antd", () => ({
-  message: {
-    info: vi.fn(),
-    error: vi.fn(),
-    success: vi.fn(),
-    warning: vi.fn(),
-  },
+    message: {
+        info: vi.fn(),
+        error: vi.fn(),
+        success: vi.fn(),
+        warning: vi.fn(),
+    },
 }));
 
 vi.mock("@/services/api/canvas-mcp", () => ({
-  connectCanvasBridge: vi.fn(),
-  disconnectCanvasBridge: vi.fn(),
-  discoverAgentConfig: vi.fn().mockResolvedValue({ token: "test-token" }),
-  postState: vi.fn().mockResolvedValue({ ok: true }),
-  postToolResult: vi.fn().mockResolvedValue({ ok: true }),
+    connectCanvasBridge: vi.fn(),
+    disconnectCanvasBridge: vi.fn(),
+    discoverAgentConfig: vi.fn().mockResolvedValue({ token: "test-token" }),
+    postState: vi.fn().mockResolvedValue({ ok: true }),
+    postToolResult: vi.fn().mockResolvedValue({ ok: true }),
 }));
 
 describe("useMcpBridge", () => {
-  let initialNodes: CanvasNodeData[];
-  let initialConnections: CanvasConnection[];
-  let initialViewport: ViewportTransform;
-  let selectedNodeIds: Set<string>;
+    let initialNodes: CanvasNodeData[];
+    let initialConnections: CanvasConnection[];
+    let initialViewport: ViewportTransform;
+    let selectedNodeIds: Set<string>;
 
-  let nodesRef: { current: CanvasNodeData[] };
-  let connectionsRef: { current: CanvasConnection[] };
-  let selectedNodeIdsRef: { current: Set<string> };
-  let viewportRef: { current: ViewportTransform };
-  let generateNodeRef: { current: ReturnType<typeof vi.fn> };
+    let nodesRef: { current: CanvasNodeData[] };
+    let connectionsRef: { current: CanvasConnection[] };
+    let selectedNodeIdsRef: { current: Set<string> };
+    let viewportRef: { current: ViewportTransform };
+    let generateNodeRef: { current: ReturnType<typeof vi.fn> };
 
-  let setNodes: ReturnType<typeof vi.fn>;
-  let setConnections: ReturnType<typeof vi.fn>;
-  let setSelectedNodeIds: ReturnType<typeof vi.fn>;
-  let setSelectedConnectionId: ReturnType<typeof vi.fn>;
-  let setViewport: ReturnType<typeof vi.fn>;
-  let setContextMenu: ReturnType<typeof vi.fn>;
+    let setNodes: ReturnType<typeof vi.fn>;
+    let setConnections: ReturnType<typeof vi.fn>;
+    let setSelectedNodeIds: ReturnType<typeof vi.fn>;
+    let setSelectedConnectionId: ReturnType<typeof vi.fn>;
+    let setViewport: ReturnType<typeof vi.fn>;
+    let setContextMenu: ReturnType<typeof vi.fn>;
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    useMcpStore.getState().setCanvasContext(null);
-    useMcpStore.getState().setMcpState({ connected: false, clientCount: 0 });
+    beforeEach(() => {
+        vi.clearAllMocks();
+        useMcpStore.getState().setCanvasContext(null);
+        useMcpStore.getState().setMcpState({ connected: false, clientCount: 0 });
 
-    initialNodes = [
-      createMockNode({ id: "node-1", type: CanvasNodeType.Text, title: "Node 1" }),
-      createMockNode({ id: "node-2", type: CanvasNodeType.Image, title: "Node 2" }),
-    ];
-    initialConnections = [createMockConnection({ id: "conn-1", fromNodeId: "node-1", toNodeId: "node-2" })];
-    initialViewport = createMockViewport({ x: 10, y: 20, k: 1 });
-    selectedNodeIds = new Set(["node-1"]);
+        initialNodes = [createMockNode({ id: "node-1", type: CanvasNodeType.Text, title: "Node 1" }), createMockNode({ id: "node-2", type: CanvasNodeType.Image, title: "Node 2" })];
+        initialConnections = [createMockConnection({ id: "conn-1", fromNodeId: "node-1", toNodeId: "node-2" })];
+        initialViewport = createMockViewport({ x: 10, y: 20, k: 1 });
+        selectedNodeIds = new Set(["node-1"]);
 
-    nodesRef = { current: [...initialNodes] };
-    connectionsRef = { current: [...initialConnections] };
-    selectedNodeIdsRef = { current: new Set(selectedNodeIds) };
-    viewportRef = { current: { ...initialViewport } };
-    generateNodeRef = { current: vi.fn().mockResolvedValue(undefined) };
+        nodesRef = { current: [...initialNodes] };
+        connectionsRef = { current: [...initialConnections] };
+        selectedNodeIdsRef = { current: new Set(selectedNodeIds) };
+        viewportRef = { current: { ...initialViewport } };
+        generateNodeRef = { current: vi.fn().mockResolvedValue(undefined) };
 
-    setNodes = vi.fn((update) => {
-      if (typeof update === "function") {
-        nodesRef.current = update(nodesRef.current);
-      } else {
-        nodesRef.current = update;
-      }
+        setNodes = vi.fn((update) => {
+            if (typeof update === "function") {
+                nodesRef.current = update(nodesRef.current);
+            } else {
+                nodesRef.current = update;
+            }
+        });
+
+        setConnections = vi.fn((update) => {
+            if (typeof update === "function") {
+                connectionsRef.current = update(connectionsRef.current);
+            } else {
+                connectionsRef.current = update;
+            }
+        });
+
+        setSelectedNodeIds = vi.fn((update) => {
+            if (typeof update === "function") {
+                selectedNodeIdsRef.current = update(selectedNodeIdsRef.current);
+            } else {
+                selectedNodeIdsRef.current = update;
+            }
+        });
+
+        setSelectedConnectionId = vi.fn();
+        setViewport = vi.fn((update) => {
+            if (typeof update === "function") {
+                viewportRef.current = update(viewportRef.current);
+            } else {
+                viewportRef.current = update;
+            }
+        });
+        setContextMenu = vi.fn();
     });
 
-    setConnections = vi.fn((update) => {
-      if (typeof update === "function") {
-        connectionsRef.current = update(connectionsRef.current);
-      } else {
-        connectionsRef.current = update;
-      }
+    function setupBridge(overrides = {}) {
+        return renderHook(() =>
+            useMcpBridge({
+                projectId: "proj-1",
+                title: "Test Project",
+                nodes: nodesRef.current,
+                connections: connectionsRef.current,
+                selectedNodeIds: selectedNodeIdsRef.current,
+                viewport: viewportRef.current,
+                nodesRef,
+                connectionsRef,
+                selectedNodeIdsRef,
+                viewportRef,
+                generateNodeRef,
+                setNodes,
+                setConnections,
+                setSelectedNodeIds,
+                setSelectedConnectionId,
+                setViewport,
+                setContextMenu,
+                ...overrides,
+            }),
+        );
+    }
+
+    it("should mount canvas context to useMcpStore on render", () => {
+        setupBridge();
+
+        const context = useMcpStore.getState().canvasContext;
+        expect(context).not.toBeNull();
+        expect(context?.snapshot.projectId).toBe("proj-1");
+        expect(context?.snapshot.title).toBe("Test Project");
+        expect(context?.canUndo).toBe(false);
     });
 
-    setSelectedNodeIds = vi.fn((update) => {
-      if (typeof update === "function") {
-        selectedNodeIdsRef.current = update(selectedNodeIdsRef.current);
-      } else {
-        selectedNodeIdsRef.current = update;
-      }
+    it("should apply canvas_apply_ops adding node and retain undo snapshot", () => {
+        const { result } = setupBridge();
+
+        act(() => {
+            result.current.applyAgentOps([
+                {
+                    type: "add_node",
+                    id: "node-new",
+                    nodeType: "text",
+                    title: "New Agent Node",
+                    position: { x: 300, y: 400 },
+                    width: 240,
+                    height: 120,
+                },
+            ]);
+        });
+
+        expect(setNodes).toHaveBeenCalled();
+        const updatedNodes = nodesRef.current;
+        expect(updatedNodes.some((n) => n.id === "node-new")).toBe(true);
+
+        const context = useMcpStore.getState().canvasContext;
+        expect(context?.canUndo).toBe(true);
     });
 
-    setSelectedConnectionId = vi.fn();
-    setViewport = vi.fn((update) => {
-      if (typeof update === "function") {
-        viewportRef.current = update(viewportRef.current);
-      } else {
-        viewportRef.current = update;
-      }
-    });
-    setContextMenu = vi.fn();
-  });
+    it("should undo canvas_apply_ops and restore previous state", () => {
+        const { result } = setupBridge();
 
-  function setupBridge(overrides = {}) {
-    return renderHook(() =>
-      useMcpBridge({
-        projectId: "proj-1",
-        title: "Test Project",
-        nodes: nodesRef.current,
-        connections: connectionsRef.current,
-        selectedNodeIds: selectedNodeIdsRef.current,
-        viewport: viewportRef.current,
-        nodesRef,
-        connectionsRef,
-        selectedNodeIdsRef,
-        viewportRef,
-        generateNodeRef,
-        setNodes,
-        setConnections,
-        setSelectedNodeIds,
-        setSelectedConnectionId,
-        setViewport,
-        setContextMenu,
-        ...overrides,
-      })
-    );
-  }
+        act(() => {
+            result.current.applyAgentOps([
+                {
+                    type: "add_node",
+                    id: "node-new",
+                    nodeType: "text",
+                    title: "New Agent Node",
+                    position: { x: 300, y: 400 },
+                },
+            ]);
+        });
 
-  it("should mount canvas context to useMcpStore on render", () => {
-    setupBridge();
+        expect(nodesRef.current.some((n) => n.id === "node-new")).toBe(true);
 
-    const context = useMcpStore.getState().canvasContext;
-    expect(context).not.toBeNull();
-    expect(context?.snapshot.projectId).toBe("proj-1");
-    expect(context?.snapshot.title).toBe("Test Project");
-    expect(context?.canUndo).toBe(false);
-  });
+        const context = useMcpStore.getState().canvasContext;
+        expect(context?.canUndo).toBe(true);
 
-  it("should apply canvas_apply_ops adding node and retain undo snapshot", () => {
-    const { result } = setupBridge();
+        act(() => {
+            context?.undoOps();
+        });
 
-    act(() => {
-      result.current.applyAgentOps([
-        {
-          type: "add_node",
-          id: "node-new",
-          nodeType: "text",
-          title: "New Agent Node",
-          position: { x: 300, y: 400 },
-          width: 240,
-          height: 120,
-        },
-      ]);
+        expect(nodesRef.current.some((n) => n.id === "node-new")).toBe(false);
+        expect(nodesRef.current.length).toBe(2);
+        expect(useMcpStore.getState().canvasContext?.canUndo).toBe(false);
     });
 
-    expect(setNodes).toHaveBeenCalled();
-    const updatedNodes = nodesRef.current;
-    expect(updatedNodes.some((n) => n.id === "node-new")).toBe(true);
+    it("should handle run_generation op by calling generateNodeRef", async () => {
+        const { result } = setupBridge();
 
-    const context = useMcpStore.getState().canvasContext;
-    expect(context?.canUndo).toBe(true);
-  });
+        act(() => {
+            result.current.applyAgentOps([
+                {
+                    type: "run_generation",
+                    nodeId: "node-1",
+                    mode: "text",
+                    prompt: "Generate novel prompt",
+                },
+            ]);
+        });
 
-  it("should undo canvas_apply_ops and restore previous state", () => {
-    const { result } = setupBridge();
+        await act(async () => {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            setTimeout(resolve, 10);
+            await promise;
+        });
 
-    act(() => {
-      result.current.applyAgentOps([
-        {
-          type: "add_node",
-          id: "node-new",
-          nodeType: "text",
-          title: "New Agent Node",
-          position: { x: 300, y: 400 },
-        },
-      ]);
+        expect(generateNodeRef.current).toHaveBeenCalledWith("node-1", "text", "Generate novel prompt");
     });
 
-    expect(nodesRef.current.some((n) => n.id === "node-new")).toBe(true);
+    it("should trigger connectCanvasBridge and update MCP status", async () => {
+        let capturedCallbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3] | undefined;
 
-    const context = useMcpStore.getState().canvasContext;
-    expect(context?.canUndo).toBe(true);
+        vi.mocked(canvasMcpApi.connectCanvasBridge).mockImplementation((_endpoint: string, _token: string, _clientId: string, callbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3]) => {
+            capturedCallbacks = callbacks;
+        });
 
-    act(() => {
-      context?.undoOps();
+        setupBridge();
+
+        await act(async () => {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            setTimeout(resolve, 10);
+            await promise;
+        });
+
+        expect(canvasMcpApi.connectCanvasBridge).toHaveBeenCalled();
+
+        act(() => {
+            capturedCallbacks?.onConnected?.();
+        });
+
+        expect(useMcpStore.getState().connected).toBe(true);
+        expect(useMcpStore.getState().clientCount).toBe(1);
+
+        act(() => {
+            capturedCallbacks?.onDisconnected?.();
+        });
+
+        expect(useMcpStore.getState().connected).toBe(false);
+        expect(useMcpStore.getState().clientCount).toBe(0);
     });
 
-    expect(nodesRef.current.some((n) => n.id === "node-new")).toBe(false);
-    expect(nodesRef.current.length).toBe(2);
-    expect(useMcpStore.getState().canvasContext?.canUndo).toBe(false);
-  });
+    it("should dispatch tool call canvas_apply_ops via bridge and send result", async () => {
+        let capturedCallbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3] | undefined;
 
-  it("should handle run_generation op by calling generateNodeRef", async () => {
-    const { result } = setupBridge();
+        vi.mocked(canvasMcpApi.connectCanvasBridge).mockImplementation((_endpoint: string, _token: string, _clientId: string, callbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3]) => {
+            capturedCallbacks = callbacks;
+        });
 
-    act(() => {
-      result.current.applyAgentOps([
-        {
-          type: "run_generation",
-          nodeId: "node-1",
-          mode: "text",
-          prompt: "Generate novel prompt",
-        },
-      ]);
+        setupBridge();
+
+        await act(async () => {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            setTimeout(resolve, 10);
+            await promise;
+        });
+
+        await act(async () => {
+            await capturedCallbacks?.onToolCall?.({
+                requestId: "req-123",
+                name: "canvas_apply_ops",
+                input: {
+                    ops: [
+                        {
+                            type: "add_node",
+                            id: "node-from-tool",
+                            nodeType: "text",
+                            title: "Tool Node",
+                        },
+                    ],
+                },
+            });
+        });
+
+        expect(canvasMcpApi.postToolResult).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.any(String),
+            expect.any(String),
+            expect.objectContaining({
+                requestId: "req-123",
+                result: expect.objectContaining({
+                    nodes: expect.arrayContaining([expect.objectContaining({ id: "node-from-tool" })]),
+                    appliedOps: expect.arrayContaining([expect.objectContaining({ type: "add_node", id: "node-from-tool", success: true })]),
+                }),
+            }),
+        );
     });
 
-    await act(async () => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, 10);
-      await promise;
+    it("should handle site_navigate with projectId and navigate to project canvas", async () => {
+        let capturedCallbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3] | undefined;
+
+        vi.mocked(canvasMcpApi.connectCanvasBridge).mockImplementation((_endpoint: string, _token: string, _clientId: string, callbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3]) => {
+            capturedCallbacks = callbacks;
+        });
+
+        setupBridge();
+
+        await act(async () => {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            setTimeout(resolve, 10);
+            await promise;
+        });
+
+        await act(async () => {
+            await capturedCallbacks?.onToolCall?.({
+                requestId: "req-nav",
+                name: "site_navigate",
+                input: { projectId: "project-456" },
+            });
+        });
+
+        expect(mockNavigate).toHaveBeenCalledWith("/canvas/project-456");
+        expect(canvasMcpApi.postToolResult).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.any(String),
+            expect.any(String),
+            expect.objectContaining({
+                requestId: "req-nav",
+                result: { ok: true, path: "/canvas/project-456", projectId: "project-456" },
+            }),
+        );
     });
-
-    expect(generateNodeRef.current).toHaveBeenCalledWith(
-      "node-1",
-      "text",
-      "Generate novel prompt"
-    );
-  });
-
-  it("should trigger connectCanvasBridge and update MCP status", async () => {
-    let capturedCallbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3] | undefined;
-
-    vi.mocked(canvasMcpApi.connectCanvasBridge).mockImplementation((_endpoint: string, _token: string, _clientId: string, callbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3]) => {
-      capturedCallbacks = callbacks;
-    });
-
-    setupBridge();
-
-    await act(async () => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, 10);
-      await promise;
-    });
-
-    expect(canvasMcpApi.connectCanvasBridge).toHaveBeenCalled();
-
-    act(() => {
-      capturedCallbacks?.onConnected?.();
-    });
-
-    expect(useMcpStore.getState().connected).toBe(true);
-    expect(useMcpStore.getState().clientCount).toBe(1);
-
-    act(() => {
-      capturedCallbacks?.onDisconnected?.();
-    });
-
-    expect(useMcpStore.getState().connected).toBe(false);
-    expect(useMcpStore.getState().clientCount).toBe(0);
-  });
-
-  it("should dispatch tool call canvas_apply_ops via bridge and send result", async () => {
-    let capturedCallbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3] | undefined;
-
-    vi.mocked(canvasMcpApi.connectCanvasBridge).mockImplementation((_endpoint: string, _token: string, _clientId: string, callbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3]) => {
-      capturedCallbacks = callbacks;
-    });
-
-    setupBridge();
-
-    await act(async () => {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      setTimeout(resolve, 10);
-      await promise;
-    });
-
-    await act(async () => {
-      await capturedCallbacks?.onToolCall?.({
-        requestId: "req-123",
-        name: "canvas_apply_ops",
-        input: {
-          ops: [
-            {
-              type: "add_node",
-              id: "node-from-tool",
-              nodeType: "text",
-              title: "Tool Node",
-            },
-          ],
-        },
-      });
-    });
-
-    expect(canvasMcpApi.postToolResult).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.any(String),
-      expect.any(String),
-      expect.objectContaining({
-        requestId: "req-123",
-        result: expect.objectContaining({
-          nodes: expect.arrayContaining([
-            expect.objectContaining({ id: "node-from-tool" }),
-          ]),
-        }),
-      })
-    );
-  });
 });

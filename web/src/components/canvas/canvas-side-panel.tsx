@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import { App, Empty, Input, Modal, Popconfirm, Radio, Select, Tag } from "antd";
-import { Check, ChevronRight, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
+import { Check, ChevronRight, Copy, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
@@ -9,6 +9,7 @@ import { getNodeDefinition } from "@/lib/canvas/node-registry";
 import { cn } from "@/lib/utils";
 import { uploadMediaFile } from "@/services/file-storage";
 import { previewUrlFor, subscribeImagePreviews, getImagePreviewRevision, uploadImage } from "@/services/image-storage";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
 import { usePromptTemplateStore, type PromptTemplate, type PromptTemplateType } from "@/stores/use-prompt-template-store";
 import { CANVAS_SIDE_PANEL_MAX_WIDTH, CANVAS_SIDE_PANEL_MIN_WIDTH, CANVAS_SIDE_PANEL_MOTION_MS, useCanvasSidePanelStore } from "@/stores/use-canvas-side-panel-store";
@@ -536,6 +537,7 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
 }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
+    const copyText = useCopyText();
     const templates = usePromptTemplateStore((state) => state.templates);
     const addTemplate = usePromptTemplateStore((state) => state.addTemplate);
     const updateTemplate = usePromptTemplateStore((state) => state.updateTemplate);
@@ -729,7 +731,7 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
                                     <div className="relative z-10 flex shrink-0 items-center gap-0.5 opacity-0 transition duration-150 group-hover:opacity-100">
                                         <button
                                             type="button"
-                                            className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-stone-600 transition hover:bg-black/5 hover:text-stone-900 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200"
+                                            className="grid size-6 place-items-center rounded-md text-stone-500 transition hover:bg-black/5 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200"
                                             onClick={(e) => {
                                                 e.stopPropagation();
                                                 handleCardClick(tpl);
@@ -737,7 +739,17 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
                                             title={t("canvas.sidePanel.createNode")}
                                         >
                                             <Plus className="size-3" />
-                                            <span>{t("canvas.sidePanel.createNode")}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="grid size-6 place-items-center rounded-md text-stone-500 transition hover:bg-black/5 hover:text-stone-800 dark:text-stone-400 dark:hover:bg-white/10 dark:hover:text-stone-200"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                copyText(tpl.prompt, t("common.promptCopied"));
+                                            }}
+                                            title={t("common.copyPrompt")}
+                                        >
+                                            <Copy className="size-3" />
                                         </button>
                                         <button
                                             type="button"

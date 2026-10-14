@@ -145,15 +145,15 @@ claude mcp list
 }
 ```
 
-> **注意**：系统严格遵循最小原子性，**不提供**也不支持 `canvas_batch_create_nodes` 或 `canvas_quick_generate` 冗余别名，所有批量与组合操作均由 `canvas_apply_ops` 统一承载。
+> **注意**：系统严格遵循最小原子性，**不提供**也不支持 `canvas_batch_create_nodes` 或 `canvas_quick_generate` 冗余别名，所有批量与组合操作均由 `canvas_apply_ops` 统一承载。执行后会自动返回包含各操作生成实体 ID 的 `appliedOps` 数组，可免回读直接用于后续连线。
 
 ### 2. `canvas_get_state`
-- **用途**：主动获取当前画布的完整状态快照。
+- **用途**：主动获取当前画布的状态快照。支持 `nodeTypes` 局部投影过滤与 `summaryOnly: true` 轻量概览模式，可缩减大画布 90% Token 消耗。
 - **何时不要用**：优先读取 MCP Resource `canvas://current/state`。画布未连接时切勿死循环轮询。
-- **调用示例**：`{}`
+- **调用示例**：`{}`、`{ "summaryOnly": true }` 或 `{ "nodeTypes": ["config", "image"] }`
 
 ### 3. `canvas_create_generation_flow`
-- **用途**：快速创建一套多模态生成管线（提示词节点 + 生成配置节点 + 连线）。
+- **用途**：快速创建一套多模态生成管线（提示词节点 + 生成配置节点 + 连线）。支持 `promptNodeId` 复用已有文本卡片、`references` 指定多模态角色连线（`character`/`style`/首尾帧）以及 `anchorNodeId` 相对排版。
 - **何时不要用**：仅需轻量修改单节点，或已有自定义连线编排时。
 
 ### 4. `canvas_run_generation`
@@ -161,7 +161,7 @@ claude mcp list
 - **何时不要用**：节点尚未配置好有效提示词或模型参数时。
 
 ### 5. `generation_get_status`
-- **用途**：通过任务 `taskId` 查询异步生成进度。
+- **用途**：通过任务 `taskId` 或画布 `nodeIds` 查询异步生成进度。支持 `wait: true` 挂起长轮询直到生成完成或超时，大幅降低 Agent 轮询消耗。
 - **何时不要用**：非异步生成场景无需调用。
 
 ### 6. `canvas_list_projects`
@@ -169,17 +169,16 @@ claude mcp list
 - **何时不要用**：当前画布工程已在浏览器打开且正在创作时切勿调用。
 
 ### 7. `site_navigate`
-- **用途**：页面路由切换（如跳转 `/image`、`/video`、`/canvas/:id`）。
-- **何时不要用**：画布已正常打开时严禁重复跳转；未连接时严禁盲跳。
+- **用途**：页面路由切换。支持传入 `projectId` 快速直达目标画布（自动跳转 `/canvas/:id`），或传入 `path` 跳转 `/image`、`/video` 等。
+- **何时不要用**：目标画布已正常打开时严禁重复跳转；未连接时严禁盲跳。
 
 ### 8. `prompts_search`
-- **用途**：按关键字检索内置与第三方优质提示词库。
-- **何时不要用**：用户已有明确创作 Prompt 时无需多余查询。
-
+- **用途**：检索内置与自定义提示词模板（生图/生视频），支持通过 `createNode: true` 或 `templateId` 直接在当前画布生成节点并填入提示词。
+- **何时不要用**：用户已有明确创作 Prompt 且无需预设模板时无需多余查询。
 ### 9. `assets_list`
 - **用途**：检索并列出用户本地资产库中的素材（文本、参考图、视频）。
 - **何时不要用**：仅在需要将已有素材引用为生成输入时按需调用。
 
 ### 10. `assets_add`
-- **用途**：将一段文本或图片素材加入本地用户资产库。
-- **何时不要用**：临时草稿无需入库。
+- **用途**：将文本、图片素材或指定画布节点成果（`nodeId`）一键沉淀加入本地用户资产库。
+- **何时不要用**：临时未完成草稿无需入库。

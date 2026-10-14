@@ -11,6 +11,33 @@ import { ToolDispatcher } from "./tool-dispatcher.js";
 import { WebSocketBridge } from "./websocket-bridge.js";
 import { SseBridge } from "./sse-bridge.js";
 
+export type McpErrorCode = "NO_CANVAS" | "RATE_LIMIT" | "MODERATION_BLOCKED" | "INVALID_PARAM" | "TIMEOUT";
+
+/** 具备结构化自愈建议的 MCP 工具调用错误。 */
+export class McpToolError extends Error {
+    code: McpErrorCode;
+    suggestion: string;
+    recoverable: boolean;
+
+    constructor(code: McpErrorCode, message: string, suggestion: string, recoverable = true) {
+        super(`[${code}] ${message}。建议：${suggestion}`);
+        this.name = "McpToolError";
+        this.code = code;
+        this.suggestion = suggestion;
+        this.recoverable = recoverable;
+    }
+
+    toJSON() {
+        return {
+            error: true,
+            code: this.code,
+            message: this.message,
+            suggestion: this.suggestion,
+            recoverable: this.recoverable,
+        };
+    }
+}
+
 export const AGENT_PROTOCOL_VERSION = 6;
 const SITE_TOOLS = new Set<ToolName>([
     "site_navigate",
@@ -156,39 +183,57 @@ export class CanvasSession {
 
     /** 校验工具参数并将调用分派到当前目标网页。 */
     async callTool(name: unknown, rawInput: unknown) {
-        if (!isToolName(name)) throw new Error(`[INVALID_INPUT] 未知工具：${String(name)}`);
+        if (!isToolName(name)) {
+            throw new McpToolError("INVALID_PARAM", `未知工具：${String(name)}`, "请调用工具列表中的标准工具");
+        }
         logger.info("MCP tool called", { name, input: rawInput, targetClientId: this.targetClientId });
-        const input = parseToolInput(name, rawInput) as Record<string, unknown>;
-        
+        let input: Record<string, unknown>;
+        try {
+            input = parseToolInput(name, rawInput) as Record<string, unknown>;
+        } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            throw new McpToolError("INVALID_PARAM", `参数校验失败：${detail}`, "请对照该工具的 schema 修正参数类型与必填项后重试");
+        }
+
         // 只读工具直接读取内存快照，0ms 延迟，避免打扰前端
         if (name === "canvas_get_state") {
             const state = this.canvasState;
-            if (!state) throw new Error("[NO_CANVAS] 当前没有已连接画布。请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启。然后在 OMP 或 Claude Code CLI 重试。");
+            if (!state) {
+                throw new McpToolError("NO_CANVAS", "当前没有已连接画布", "请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启，然后在客户端重试");
+            }
             const requestedRevision = typeof input.revision === "number" ? input.revision : undefined;
             if (requestedRevision !== undefined && requestedRevision === state.revision) {
                 return { unchanged: true, revision: state.revision };
             }
-            return compactCanvasState(state);
+            return compactCanvasState(state, input as Parameters<typeof compactCanvasState>[1]);
         }
         if (name === "canvas_get_selection") {
             const state = this.canvasState;
-            if (!state) throw new Error("[NO_CANVAS] 当前没有已连接画布。请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启。然后在 OMP 或 Claude Code CLI 重试。");
+            if (!state) {
+                throw new McpToolError("NO_CANVAS", "当前没有已连接画布", "请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启，然后在客户端重试");
+            }
             const selected = (state.nodes || []).filter((node) => state.selectedNodeIds?.includes(node.id));
             return selected.map(compactNode);
         }
         if (name === "canvas_export_snapshot") {
             const state = this.canvasState;
-            if (!state) throw new Error("[NO_CANVAS] 当前没有已连接画布。请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启。然后在 OMP 或 Claude Code CLI 重试。");
+            if (!state) {
+                throw new McpToolError("NO_CANVAS", "当前没有已连接画布", "请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启，然后在客户端重试");
+            }
             return state;
         }
 
         if (SITE_TOOLS.has(name)) {
-            if (!this.hasConnectedClients) throw new Error("[NO_CANVAS] 当前没有已连接网页，请先在浏览器打开画布");
+            if (!this.hasConnectedClients) {
+                throw new McpToolError("NO_CANVAS", "当前没有已连接网页", "请先在浏览器打开 http://localhost:3000 进入画布或任意工作台页面");
+            }
             return await this.requestCanvasTool(name, input);
         }
 
         const state = this.canvasState;
-        if (!state) throw new Error("[NO_CANVAS] 当前没有已连接画布。请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启。然后在 OMP 或 Claude Code CLI 重试。");
+        if (!state) {
+            throw new McpToolError("NO_CANVAS", "当前没有已连接画布", "请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启，然后在客户端重试");
+        }
         const toolRequest = buildCanvasToolRequest(name, input, state);
         return await this.requestCanvasTool(toolRequest.name, toolRequest.input);
     }
@@ -196,7 +241,9 @@ export class CanvasSession {
     /** 分派工具调用请求到目标网页并等待结果返回。 */
     private async requestCanvasTool(name: ToolName, input: Record<string, unknown>) {
         const targetClientId = this.targetClientId;
-        if (!this.hasClient(targetClientId)) throw new Error("[NO_CANVAS] 目标网页已断开连接");
+        if (!this.hasClient(targetClientId)) {
+            throw new McpToolError("NO_CANVAS", "目标网页已断开连接", "网页可能已刷新或关闭，请确认浏览器画布处于打开状态后重试");
+        }
 
         return await this.toolDispatcher.call(name, input, targetClientId, (clientId, payload) => {
             if (this.wsBridge.has(clientId)) {

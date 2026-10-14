@@ -21,6 +21,15 @@ export type CanvasAgentSnapshot = {
     connections: CanvasConnection[];
     selectedNodeIds: string[];
     viewport: ViewportTransform;
+    appliedOps?: AppliedOpResult[];
+};
+
+export type AppliedOpResult = {
+    index: number;
+    type: string;
+    success: boolean;
+    id?: string;
+    error?: string;
 };
 
 export function summarizeCanvasAgentOps(ops?: CanvasAgentOp[]) {
@@ -39,14 +48,16 @@ export function applyCanvasAgentOps(snapshot: CanvasAgentSnapshot, ops?: CanvasA
     let connections = snapshot.connections;
     let selectedNodeIds = snapshot.selectedNodeIds;
     let viewport = snapshot.viewport;
+    const appliedOps: AppliedOpResult[] = [];
 
     (Array.isArray(ops) ? ops : []).forEach((op, index) => {
         if (!op?.type) return;
         if (op.type === "add_node") {
             const nodeType = op.nodeType && isRegisteredNodeType(op.nodeType) ? op.nodeType : CanvasNodeType.Text;
             const spec = getNodeSpec(nodeType);
+            const nodeId = op.id || `${nodeType}-${Date.now()}-${index}`;
             const node: CanvasNodeData = {
-                id: op.id || `${nodeType}-${Date.now()}-${index}`,
+                id: nodeId,
                 type: nodeType,
                 title: op.title || spec.title,
                 position: op.position || { x: op.x ?? index * 36, y: op.y ?? index * 36 },
@@ -56,32 +67,67 @@ export function applyCanvasAgentOps(snapshot: CanvasAgentSnapshot, ops?: CanvasA
             };
             nodes = [...nodes, node];
             selectedNodeIds = [node.id];
+            appliedOps.push({ index, type: op.type, success: true, id: nodeId });
+            return;
         }
         if (op.type === "update_node") {
-            if (!op.id) return;
+            if (!op.id) {
+                appliedOps.push({ index, type: op.type, success: false, error: "Missing node id" });
+                return;
+            }
+            const exists = nodes.some((node) => node.id === op.id);
+            if (!exists) {
+                appliedOps.push({ index, type: op.type, success: false, id: op.id, error: "Node not found" });
+                return;
+            }
             nodes = nodes.map((node) => (node.id === op.id ? { ...node, ...op.patch, metadata: { ...node.metadata, ...op.patch?.metadata, ...op.metadata } } : node));
+            appliedOps.push({ index, type: op.type, success: true, id: op.id });
+            return;
         }
         if (op.type === "delete_node") {
             const ids = new Set(op.ids || (op.id ? [op.id] : op.nodeType ? nodes.filter((node) => node.type === op.nodeType).map((node) => node.id) : []));
             nodes = nodes.filter((node) => !ids.has(node.id));
             connections = connections.filter((conn) => !ids.has(conn.fromNodeId) && !ids.has(conn.toNodeId));
             selectedNodeIds = selectedNodeIds.filter((id) => !ids.has(id));
+            appliedOps.push({ index, type: op.type, success: true, id: op.id || Array.from(ids).join(",") });
+            return;
         }
         if (op.type === "delete_connections") {
             const ids = new Set(op.ids || (op.id ? [op.id] : []));
             connections = op.all ? [] : connections.filter((conn) => !ids.has(conn.id));
+            appliedOps.push({ index, type: op.type, success: true, id: op.id || Array.from(ids).join(",") });
+            return;
         }
         if (op.type === "connect_nodes") {
-            if (!op.fromNodeId || !op.toNodeId) return;
+            if (!op.fromNodeId || !op.toNodeId) {
+                appliedOps.push({ index, type: op.type, success: false, error: "Missing fromNodeId or toNodeId" });
+                return;
+            }
             const exists = connections.some((conn) => conn.fromNodeId === op.fromNodeId && conn.toNodeId === op.toNodeId);
             const hasNodes = nodes.some((node) => node.id === op.fromNodeId) && nodes.some((node) => node.id === op.toNodeId);
-            if (!exists && hasNodes) connections = [...connections, { id: op.id || nanoid(), fromNodeId: op.fromNodeId, toNodeId: op.toNodeId }];
+            if (!exists && hasNodes) {
+                const connId = op.id || nanoid();
+                connections = [...connections, { id: connId, fromNodeId: op.fromNodeId, toNodeId: op.toNodeId }];
+                appliedOps.push({ index, type: op.type, success: true, id: connId });
+            } else {
+                appliedOps.push({ index, type: op.type, success: false, error: exists ? "Connection already exists" : "One or both nodes not found" });
+            }
+            return;
         }
-        if (op.type === "set_viewport" && op.viewport) viewport = op.viewport;
-        if (op.type === "select_nodes") selectedNodeIds = (op.ids || []).filter((id) => nodes.some((node) => node.id === id));
+        if (op.type === "set_viewport") {
+            if (op.viewport) viewport = op.viewport;
+            appliedOps.push({ index, type: op.type, success: Boolean(op.viewport) });
+            return;
+        }
+        if (op.type === "select_nodes") {
+            selectedNodeIds = (op.ids || []).filter((id) => nodes.some((node) => node.id === id));
+            appliedOps.push({ index, type: op.type, success: true });
+            return;
+        }
+        appliedOps.push({ index, type: op.type, success: true });
     });
 
-    return { ...snapshot, nodes, connections, selectedNodeIds, viewport };
+    return { ...snapshot, nodes, connections, selectedNodeIds, viewport, appliedOps };
 }
 
 function opLabel(type: string) {

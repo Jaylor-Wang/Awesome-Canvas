@@ -98,16 +98,16 @@ mcp:
 
 | 工具名称 | 类别 | 简要说明 |
 | :--- | :--- | :--- |
-| `canvas_apply_ops` | 写入（主控） | **核心原子写工具**。支持批量添加节点、更新属性、删除、连线、设置视口、触发生成。严禁拆分多次调用。 |
-| `canvas_get_state` | 读取 | 获取当前画布状态快照（优先推荐读 MCP Resource `canvas://current/state`）。 |
-| `canvas_create_generation_flow` | 编排 | 快速创建生成工作流（提示词节点 + 配置节点 + 连线）。 |
+| `canvas_apply_ops` | 写入（主控） | **核心原子写工具**。批量加点/连线/改参/生成，回传包含各操作分配的 ID 明细 appliedOps。严禁拆分多次调用。 |
+| `canvas_get_state` | 读取 | 获取当前画布状态快照（优先推荐读 MCP Resource `canvas://current/state`）。支持 `nodeTypes` 过滤与 `summaryOnly` 轻量概览。 |
+| `canvas_create_generation_flow` | 编排 | 快速创建生成工作流（提示词节点 + 配置节点 + 连线）。支持 `promptNodeId` 节点复用、多模态语义连线（`references`）与相对锚点排版（`anchorNodeId`）。 |
 | `canvas_run_generation` | 生成 | 触发指定配置节点的生图/生视频/生音频任务。 |
-| `generation_get_status` | 查询 | 根据任务 taskId 查询异步生成进度。 |
+| `generation_get_status` | 查询 | 查询生成进度与状态。支持 `wait: true` 挂起等待至完成，减少 Agent 轮询。 |
 | `canvas_list_projects` | 工程 | 列出用户本地浏览器存储的工程列表。 |
-| `site_navigate` | 导航 | 切换前端路由页面（仅在未打开或需要切换页面时调用）。 |
-| `prompts_search` | 资产 | 检索提示词模板库。 |
+| `site_navigate` | 导航 | 切换前端路由页面。支持传 `projectId` 快速直达目标画布，或传 `path` 切换到 `/image`、`/video`、`/assets` 等页面。 |
+| `prompts_search` | 模板 | 检索提示词模板库（生图/生视频），支持根据模板直接在画布创建节点。 |
 | `assets_list` | 资产 | 列出用户本地素材库（参考图、视频、文本）。 |
-| `assets_add` | 资产 | 将文本或图片加入用户素材库。 |
+| `assets_add` | 资产 | 将文本、图片或指定画布节点成果（`nodeId`）一键沉淀至用户素材库。 |
 
 ---
 

@@ -10,12 +10,18 @@ export type CanvasToolRequest = { name: "canvas_apply_ops"; input: Record<string
 export function buildCanvasToolRequest(name: ToolName, input: Record<string, unknown>, state: CanvasSnapshot | null): CanvasToolRequest {
     if (name === "canvas_apply_ops") return { name, input };
     if (name === "canvas_create_node") {
-        const data = input as { nodeType: CanvasNodeType; title?: string; x?: number; y?: number; width?: number; height?: number; metadata?: Record<string, unknown> };
-        return applyOps([{ type: "add_node", nodeType: data.nodeType, title: data.title, position: { x: data.x ?? nextCanvasX(state), y: data.y ?? 0 }, width: data.width, height: data.height, metadata: data.metadata }]);
+        const data = input as { nodeType: CanvasNodeType; title?: string; x?: number; y?: number; width?: number; height?: number; anchorNodeId?: string; placement?: "right" | "bottom" | "auto"; metadata?: Record<string, unknown> };
+        const coords = (data.x !== undefined && data.y !== undefined)
+            ? { x: Number(data.x), y: Number(data.y) }
+            : resolveAnchorPlacement(state, data.anchorNodeId, data.placement, data.width ?? 320, data.height ?? 200);
+        return applyOps([{ type: "add_node", nodeType: data.nodeType, title: data.title, position: coords, width: data.width, height: data.height, metadata: data.metadata }]);
     }
     if (name === "canvas_create_text_node") {
-        const data = input as { text?: string; x?: number; y?: number; title?: string; width?: number; height?: number };
-        return applyOps([textNodeOp(data, data.x ?? nextCanvasX(state), data.y ?? 0)]);
+        const data = input as { text?: string; x?: number; y?: number; title?: string; width?: number; height?: number; anchorNodeId?: string; placement?: "right" | "bottom" | "auto" };
+        const coords = (data.x !== undefined && data.y !== undefined)
+            ? { x: Number(data.x), y: Number(data.y) }
+            : resolveAnchorPlacement(state, data.anchorNodeId, data.placement, data.width ?? 340, data.height ?? 240);
+        return applyOps([textNodeOp(data, coords.x, coords.y)]);
     }
     if (name === "canvas_create_text_nodes") {
         const data = input as { items: Array<{ text: string; title?: string; x?: number; y?: number; width?: number; height?: number }>; x?: number; y?: number; gap?: number; direction?: "row" | "column" };
@@ -26,12 +32,14 @@ export function buildCanvasToolRequest(name: ToolName, input: Record<string, unk
     }
     if (name === "canvas_create_image_prompt_flow") return applyOps(generationFlowOps({ ...input, mode: "image" }, state));
     if (name === "canvas_create_config_node") {
-        const x = Number(input.x ?? nextCanvasX(state));
-        const y = Number(input.y ?? 0);
+        const data = input as { prompt?: string; mode?: unknown; title?: string; x?: number; y?: number; anchorNodeId?: string; placement?: "right" | "bottom" | "auto"; autoRun?: boolean };
+        const coords = (data.x !== undefined && data.y !== undefined)
+            ? { x: Number(data.x), y: Number(data.y) }
+            : resolveAnchorPlacement(state, data.anchorNodeId, data.placement, 340, 240);
         const configId = `config-${crypto.randomUUID()}`;
-        const mode = generationMode(input.mode);
-        const prompt = String(input.prompt || "");
-        return applyOps([configNodeOp(configId, input, x, y), ...(input.autoRun ? [runGenerationOp(configId, mode, prompt)] : [])]);
+        const mode = generationMode(data.mode);
+        const prompt = String(data.prompt || "");
+        return applyOps([configNodeOp(configId, input, coords.x, coords.y), ...(data.autoRun ? [runGenerationOp(configId, mode, prompt)] : [])]);
     }
     if (name === "canvas_create_generation_flow") return applyOps(generationFlowOps(input, state));
     if (name === "canvas_generate_text" || name === "canvas_generate_image" || name === "canvas_generate_video" || name === "canvas_generate_audio") {
@@ -115,26 +123,121 @@ function configNodeOp(id: string, input: Record<string, unknown>, x: number, y: 
     };
 }
 
-/** 创建包含提示词、配置节点和引用连线的生成流程。 */
+/** 根据锚点基准节点与排版方向推导新节点初始坐标。 */
+function resolveAnchorPlacement(
+    state: CanvasSnapshot | null,
+    anchorNodeId?: string,
+    placement?: "right" | "bottom" | "auto",
+    defaultWidth = 320,
+    defaultHeight = 200,
+    gap = 40,
+): { x: number; y: number } {
+    if (!anchorNodeId) {
+        return { x: nextCanvasX(state), y: 0 };
+    }
+    const anchor = findNode(state, anchorNodeId);
+    if (!anchor) {
+        return { x: nextCanvasX(state), y: 0 };
+    }
+    const effectivePlacement = placement || "right";
+    if (effectivePlacement === "bottom") {
+        return {
+            x: anchor.position.x,
+            y: anchor.position.y + anchor.height + gap,
+        };
+    }
+    if (effectivePlacement === "auto") {
+        const rightOccupied = (state?.nodes || []).some((n) =>
+            n.id !== anchor.id &&
+            Math.abs(n.position.y - anchor.position.y) < anchor.height &&
+            n.position.x >= anchor.position.x + anchor.width &&
+            n.position.x < anchor.position.x + anchor.width + defaultWidth + gap * 2
+        );
+        if (!rightOccupied) {
+            return {
+                x: anchor.position.x + anchor.width + gap,
+                y: anchor.position.y,
+            };
+        }
+        return {
+            x: anchor.position.x,
+            y: anchor.position.y + anchor.height + gap + (defaultHeight > 0 ? 0 : 0),
+        };
+    }
+    return {
+        x: anchor.position.x + anchor.width + gap,
+        y: anchor.position.y,
+    };
+}
+
+/** 多模态参考节点规整结构。 */
+type NormalizedReference = {
+    nodeId: string;
+    role: "general" | "character" | "style" | "first_frame" | "last_frame";
+};
+
+/** 创建包含提示词、配置节点和多模态角色连线的生成流程。 */
 function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot | null) {
     const mode = generationMode(input.mode);
     const prompt = String(input.prompt || "");
-    const x = Number(input.x ?? nextCanvasX(state));
-    const y = Number(input.y ?? 0);
-    const textId = `text-${crypto.randomUUID()}`;
+    const promptNodeId = typeof input.promptNodeId === "string" && input.promptNodeId.trim() ? input.promptNodeId.trim() : undefined;
+    const existingPromptNode = promptNodeId ? findNode(state, promptNodeId) : undefined;
+    const effectivePromptId = promptNodeId || `text-${crypto.randomUUID()}`;
+    const shouldCreateTextNode = !promptNodeId;
+
+    // 解析锚点排版坐标
+    const anchorNodeId = typeof input.anchorNodeId === "string" && input.anchorNodeId.trim() ? input.anchorNodeId.trim() : undefined;
+    const placement = input.placement as "right" | "bottom" | "auto" | undefined;
+    const defaultCoords = anchorNodeId
+        ? resolveAnchorPlacement(state, anchorNodeId, placement, 340, 240, 60)
+        : { x: existingPromptNode ? existingPromptNode.position.x : nextCanvasX(state), y: existingPromptNode ? existingPromptNode.position.y : 0 };
+
+    const x = Number(input.x ?? defaultCoords.x);
+    const y = Number(input.y ?? defaultCoords.y);
+    const configX = promptNodeId && existingPromptNode ? existingPromptNode.position.x + existingPromptNode.width + 60 : x + 420;
     const configId = `config-${crypto.randomUUID()}`;
-    const referenceNodeIds = Array.isArray(input.referenceNodeIds) ? input.referenceNodeIds.filter((id): id is string => typeof id === "string") : [];
-    // When the prompt only @-mentions nodes already passed as references, reuse them instead of minting a duplicate text node.
+
+    // 规整多模态引用（兼顾 references 角色对象与向后兼容 referenceNodeIds 数组）
+    const refMap = new Map<string, NormalizedReference>();
+    if (Array.isArray(input.references)) {
+        for (const item of input.references as Array<{ nodeId?: string; role?: string }>) {
+            if (item && typeof item.nodeId === "string" && item.nodeId.trim()) {
+                const id = item.nodeId.trim();
+                const role = (item.role || "general") as NormalizedReference["role"];
+                refMap.set(id, { nodeId: id, role });
+            }
+        }
+    }
+    if (Array.isArray(input.referenceNodeIds)) {
+        for (const id of input.referenceNodeIds) {
+            if (typeof id === "string" && id.trim() && !refMap.has(id.trim())) {
+                refMap.set(id.trim(), { nodeId: id.trim(), role: "general" });
+            }
+        }
+    }
+    const normalizedRefs = Array.from(refMap.values());
+    const referenceNodeIds = normalizedRefs.map((r) => r.nodeId);
+
+    // 当提示词仅 @-mention 了引用的节点时，直接复用它们，不重复创建纯引用占位文本节点
     const mentionedIds = [...prompt.matchAll(/@\[node:([\w-]+)\]/g)].map((match) => match[1]).filter((id): id is string => typeof id === "string");
-    const reuseReferences = referenceNodeIds.length > 0 && mentionedIds.length > 0
+    const reuseReferences = !promptNodeId && referenceNodeIds.length > 0 && mentionedIds.length > 0
         && mentionedIds.every((id) => referenceNodeIds.includes(id))
         && prompt.replace(/@\[node:[\w-]+\]/g, "").trim() === "";
-    const tokens = reuseReferences ? referenceNodeIds.map((id) => `@[node:${id}]`) : [`@[node:${textId}]`, ...referenceNodeIds.map((id) => `@[node:${id}]`)];
+
+    const tokens = reuseReferences
+        ? referenceNodeIds.map((id) => `@[node:${id}]`)
+        : [`@[node:${effectivePromptId}]`, ...referenceNodeIds.map((id) => `@[node:${id}]`)];
+
     return [
-        ...(reuseReferences ? [] : [textNodeOp({ id: textId, text: prompt, title: String(input.title || "提示词") }, x, y)]),
-        configNodeOp(configId, { ...input, prompt: tokens.join("\n") }, x + 420, y),
-        ...(reuseReferences ? [] : [{ type: "connect_nodes", fromNodeId: textId, toNodeId: configId }]),
-        ...referenceNodeIds.map((fromNodeId) => ({ type: "connect_nodes", fromNodeId, toNodeId: configId })),
+        ...(shouldCreateTextNode && !reuseReferences ? [textNodeOp({ id: effectivePromptId, text: prompt, title: String(input.title || "提示词") }, x, y)] : []),
+        configNodeOp(configId, { ...input, prompt: tokens.join("\n") }, configX, y),
+        ...(reuseReferences ? [] : [{ type: "connect_nodes", fromNodeId: effectivePromptId, toNodeId: configId }]),
+        ...normalizedRefs.map((ref) => ({
+            type: "connect_nodes",
+            fromNodeId: ref.nodeId,
+            toNodeId: configId,
+            ...(ref.role && ref.role !== "general" ? { metadata: { role: ref.role } } : {}),
+        })),
         { type: "select_nodes", ids: [configId] },
         ...(input.autoRun ? [runGenerationOp(configId, mode, tokens.join("\n"))] : []),
     ];

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## v0.40.0 - 2026-10-15
+
+- [MCP] `generation_get_status` 升级支持 `wait: true` 挂起长轮询等待模式与超时参数，任务完成或超时自动返回，彻底消除外部智能体无间隙轮询风暴。
+- [MCP] `canvas_apply_ops` 批量写操作原子化升级，返回新增实体 ID 明细 `appliedOps`，支持免回读连续链式编排连线。
+- [MCP] `assets_add` 扩展支持 `nodeId` 参数，实现画布生成成果一键沉淀保存至本地用户资产库。
+- [MCP] `canvas_create_generation_flow` 支持 `promptNodeId` 提示词文本节点复用，避免重复创建文本卡片；支持 `references` 多模态语义角色连线（`character`/`style`/首尾帧）；支持 `anchorNodeId` 与 `placement` 相对锚点自动对齐排版。
+- [MCP] `canvas_get_state` 引入 `nodeTypes` 局部投影过滤与 `summaryOnly: true` 轻量状态概览模式，大画布场景 Token 消耗缩减至 10%。
+- [MCP] `site_navigate` 支持传入 `projectId` 快速直达目标画布（自动解析并跳转 `/canvas/:id`）。
+- [MCP] 建立结构化错误自愈建议体系 `McpToolError`（`code`、`suggestion`、`recoverable`），明确指导大模型自愈重试。
+- [交互] 画布侧边栏「提示词模板」卡片操作栏升级：创建节点按钮精简为 `+` 图标，新增独立复制提示词按钮。
+- [文档] 前端 `/mcp` 工具手册与官方文档同步对齐 10 大核心原子工具最新契约与智能体行为规范。
+
 ## v0.36.0 - 2026-10-03
 
 - [优化] 画布侧边栏「提示词模板」面板精简：彻底剔除顶部分类标签筛选栏，卡片操作栏原复制按钮替换为「创建节点」快捷生成按钮，点击直接在画布生成包含提示词的生图/生视频节点。

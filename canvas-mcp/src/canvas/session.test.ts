@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WebSocket } from "ws";
 
-import { CanvasSession } from "./session.js";
+import { CanvasSession, McpToolError } from "./session.js";
 
 test("MCP 读取当前激活网页的画布", async (t) => {
     const session = new CanvasSession();
@@ -65,14 +65,32 @@ test("画布写操作只发送给当前激活网页", async (t) => {
     assert.deepEqual(await callPromise, { ok: true });
 });
 
-test("未连接画布时返回 [NO_CANVAS] 明确错误提示", async () => {
+test("未连接画布时返回 [NO_CANVAS] 明确错误提示与自愈建议", async () => {
     const session = new CanvasSession();
-    await assert.rejects(
-        async () => {
-            await session.callTool("canvas_get_state", {});
-        },
-        /\[NO_CANVAS\]/,
-    );
+    try {
+        await session.callTool("canvas_get_state", {});
+        assert.fail("should have thrown");
+    } catch (err) {
+        assert.ok(err instanceof McpToolError);
+        assert.equal(err.code, "NO_CANVAS");
+        assert.ok(err.suggestion.includes("http://localhost:3000"));
+        assert.match(err.message, /\[NO_CANVAS\]/);
+        const json = err.toJSON();
+        assert.equal(json.code, "NO_CANVAS");
+        assert.equal(json.recoverable, true);
+    }
+});
+
+test("参数格式非法时返回 [INVALID_PARAM] 错误与自愈建议", async () => {
+    const session = new CanvasSession();
+    try {
+        await session.callTool("canvas_resize_node", { id: "n1", width: "not-a-number" });
+        assert.fail("should have thrown");
+    } catch (err) {
+        assert.ok(err instanceof McpToolError);
+        assert.equal(err.code, "INVALID_PARAM");
+        assert.ok(err.suggestion.includes("schema"));
+    }
 });
 
 test("相同 revision 的 canvas_get_state 返回 unchanged", async (t) => {
@@ -86,6 +104,35 @@ test("相同 revision 的 canvas_get_state 返回 unchanged", async (t) => {
     assert.equal(typeof revision, "number");
     const secondRead = await session.callTool("canvas_get_state", { revision });
     assert.deepEqual(secondRead, { unchanged: true, revision });
+});
+
+test("canvas_get_state 支持 nodeTypes 投影过滤与 summaryOnly 概览", async (t) => {
+    const session = new CanvasSession();
+    const first = connect(session, "first");
+    t.after(() => first.close());
+    const sample = snapshot("canvas-first");
+    sample.nodes = [
+        { id: "text-1", type: "text", title: "Text 1", position: { x: 0, y: 0 }, width: 200, height: 100, metadata: {} },
+        { id: "image-1", type: "image", title: "Image 1", position: { x: 250, y: 0 }, width: 300, height: 200, metadata: { status: "running" } },
+        { id: "config-1", type: "config", title: "Config 1", position: { x: 600, y: 0 }, width: 300, height: 200, metadata: {} },
+    ];
+    session.updateState(sample, "first");
+    session.activateClient("first");
+
+    // 1. 验证 summary 生成
+    const fullState = (await session.callTool("canvas_get_state", {})) as Record<string, any>;
+    assert.equal(fullState.summary.totalNodes, 3);
+    assert.equal(fullState.summary.runningCount, 1);
+
+    // 2. 验证 nodeTypes 投影
+    const imageOnly = (await session.callTool("canvas_get_state", { nodeTypes: ["image"] })) as Record<string, any>;
+    assert.equal(imageOnly.nodes.length, 1);
+    assert.equal(imageOnly.nodes[0].id, "image-1");
+
+    // 3. 验证 summaryOnly
+    const summaryOnly = (await session.callTool("canvas_get_state", { summaryOnly: true })) as Record<string, any>;
+    assert.equal(summaryOnly.nodes, undefined);
+    assert.equal(summaryOnly.summary.totalNodes, 3);
 });
 
 test("活动网页关闭后自动回退到仍连接的画布", async (t) => {

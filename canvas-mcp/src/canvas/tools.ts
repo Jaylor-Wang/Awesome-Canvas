@@ -11,12 +11,70 @@ export function parseToolInput(name: ToolName, input: unknown) {
     return toolInputSchemas[name].parse(input ?? {});
 }
 
-/** 压缩画布快照，避免向 Agent 返回过长的节点内容和 Base64 图片。 */
-export function compactCanvasState(state: CanvasSnapshot | null) {
+export type CanvasStateQuery = {
+    revision?: number;
+    nodeTypes?: string[];
+    nodeIds?: string[];
+    summaryOnly?: boolean;
+};
+
+export type CanvasSnapshotSummary = {
+    totalNodes: number;
+    totalConnections: number;
+    runningCount: number;
+    failedCount: number;
+    selectedNodeIds: string[];
+};
+
+/** 压缩画布快照，避免向 Agent 返回过长的节点内容和 Base64 图片；支持类型投影与轻量 summary。 */
+export function compactCanvasState(state: CanvasSnapshot | null, query?: CanvasStateQuery) {
     if (!state) {
         throw new Error("[NO_CANVAS] 当前没有已连接画布。请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启。然后在 OMP 或 Claude Code CLI 重试。");
     }
-    return { ...state, nodes: (state.nodes || []).map(compactNode) };
+
+    const allNodes = state.nodes || [];
+    const runningCount = allNodes.filter((node) => node.metadata?.status === "loading" || node.metadata?.status === "running").length;
+    const failedCount = allNodes.filter((node) => node.metadata?.status === "error" || node.metadata?.status === "failed").length;
+    const summary: CanvasSnapshotSummary = {
+        totalNodes: allNodes.length,
+        totalConnections: (state.connections || []).length,
+        runningCount,
+        failedCount,
+        selectedNodeIds: state.selectedNodeIds || [],
+    };
+
+    if (query?.summaryOnly) {
+        return {
+            projectId: state.projectId,
+            title: state.title,
+            revision: state.revision,
+            viewport: state.viewport,
+            summary,
+        };
+    }
+
+    let filteredNodes = allNodes;
+    if (Array.isArray(query?.nodeTypes) && query.nodeTypes.length > 0) {
+        const typeSet = new Set(query.nodeTypes);
+        filteredNodes = filteredNodes.filter((node) => typeSet.has(node.type));
+    }
+    if (Array.isArray(query?.nodeIds) && query.nodeIds.length > 0) {
+        const idSet = new Set(query.nodeIds);
+        filteredNodes = filteredNodes.filter((node) => idSet.has(node.id));
+    }
+
+    let connections = state.connections || [];
+    if (query?.nodeTypes?.length || query?.nodeIds?.length) {
+        const idSet = new Set(filteredNodes.map((n) => n.id));
+        connections = connections.filter((c) => idSet.has(c.fromNodeId) && idSet.has(c.toNodeId));
+    }
+
+    return {
+        ...state,
+        summary,
+        connections,
+        nodes: filteredNodes.map(compactNode),
+    };
 }
 
 /** 压缩单个画布节点的元数据内容，过滤大图 data URL 并截断超长文本。 */

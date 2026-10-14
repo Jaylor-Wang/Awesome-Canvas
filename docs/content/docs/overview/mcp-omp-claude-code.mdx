@@ -145,33 +145,32 @@ All write operations are guarded by a 120-second timeout. Structured error prefi
 }
 ```
 
-> **Note**: For atomicity and minimal abstraction, redundant aliases such as `canvas_batch_create_nodes` or `canvas_quick_generate` are **not provided**. All batch writes are handled by `canvas_apply_ops`.
+> **Note**: For atomicity and minimal abstraction, redundant aliases such as `canvas_batch_create_nodes` or `canvas_quick_generate` are **not provided**. All batch writes are handled by `canvas_apply_ops`, which returns an `appliedOps` array with generated node IDs for immediate chaining.
 
 ### 2. `canvas_get_state`
-- **Purpose**: Get current canvas snapshot.
+- **Purpose**: Get current canvas snapshot. Supports `nodeTypes` filtering and `summaryOnly: true` lightweight mode to reduce token usage by up to 90%.
 - **When NOT to use**: Prefer reading MCP Resource `canvas://current/state`.
 
 ### 3. `canvas_create_generation_flow`
-- **Purpose**: Automatically assemble a generation pipeline (prompt node + config node + connection).
+- **Purpose**: Automatically assemble a generation pipeline (prompt + config + connection). Supports `promptNodeId` node reuse, multimodal reference roles (`character`/`style`/first-last frame), and anchor layout.
 
 ### 4. `canvas_run_generation`
 - **Purpose**: Immediately execute image/video/audio generation on a config node.
 
 ### 5. `generation_get_status`
-- **Purpose**: Query asynchronous generation progress by `taskId`.
-
+- **Purpose**: Query asynchronous generation progress by `taskId` or canvas `nodeIds`. Supports `wait: true` long-polling until completion or timeout to eliminate agent polling loops.
 ### 6. `canvas_list_projects`
 - **Purpose**: List all canvas projects stored locally in IndexedDB.
 
 ### 7. `site_navigate`
-- **Purpose**: Client-side navigation (`/canvas/:id`, `/image`, `/video`).
+- **Purpose**: Client-side navigation. Supports `projectId` for direct access to target canvas, or `path` for route switching.
 - **When NOT to use**: Do NOT call if already working on the target canvas.
 
 ### 8. `prompts_search`
-- **Purpose**: Search prompt repository for templates.
-
+- **Purpose**: Search prompt templates (image/video), with support for creating corresponding nodes directly on the canvas via `createNode: true` or `templateId`.
+- **When NOT to use**: Do NOT call if you already have a clear prompt and do not need template presets.
 ### 9. `assets_list`
 - **Purpose**: List user assets (reference images, media, text).
 
 ### 10. `assets_add`
-- **Purpose**: Save a new text or image snippet to user assets.
+- **Purpose**: Save a new text, image, or canvas node output (`nodeId`) directly into user assets.

@@ -139,7 +139,18 @@ export function useMcpBridge(params: McpBridgeParams) {
                 );
             }
 
-            const updatedSnapshot = { ...next, projectId, title: projectTitle };
+            const appliedOps = [...(next.appliedOps || [])];
+            generationOps.forEach((op) => {
+                const origIndex = safeOps.indexOf(op);
+                appliedOps.push({
+                    index: origIndex >= 0 ? origIndex : appliedOps.length,
+                    type: "run_generation",
+                    success: true,
+                    id: op.nodeId,
+                });
+            });
+            appliedOps.sort((a, b) => a.index - b.index);
+            const updatedSnapshot = { ...next, projectId, title: projectTitle, appliedOps };
             // 即时上报最新状态给 MCP 网关
             if (connectionRef.current.token) {
                 void postState(connectionRef.current.endpoint, connectionRef.current.token, clientIdRef.current, updatedSnapshot);
@@ -199,15 +210,19 @@ export function useMcpBridge(params: McpBridgeParams) {
 
             try {
                 if (isSiteTool(name)) {
-                    const result = await runSiteTool(name, input || {}, navigate, { canvasSnapshot: snapshotRef.current });
+                    const result = await runSiteTool(name, input || {}, navigate, {
+                        canvasSnapshot: snapshotRef.current,
+                        getCanvasSnapshot: () => snapshotRef.current,
+                    });
                     await postToolResult(endpoint, token, clientId, { requestId, result });
                     return;
                 }
 
                 if (name === "site_navigate") {
-                    const path = String(input?.path || "/");
+                    const projectId = typeof input?.projectId === "string" ? input.projectId.trim() : "";
+                    const path = projectId ? `/canvas/${projectId}` : String(input?.path || "/");
                     navigate(path);
-                    await postToolResult(endpoint, token, clientId, { requestId, result: { ok: true, path } });
+                    await postToolResult(endpoint, token, clientId, { requestId, result: { ok: true, path, projectId: projectId || undefined } });
                     return;
                 }
 
