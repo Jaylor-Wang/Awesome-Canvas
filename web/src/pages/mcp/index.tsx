@@ -47,8 +47,8 @@ const CORE_TOOLS = [
     },
     {
         name: "canvas_run_generation",
-        descZh: "触发画布中指定节点的生图任务，启动模型生成。",
-        descEn: "Trigger generation task on specified canvas node.",
+        descZh: "触发画布中指定配置节点的生成任务（生图/生视频/生音频），启动模型生成。",
+        descEn: "Trigger generation task (image/video/audio) on specified canvas node.",
         tag: "生成控制",
         readOnly: false,
     },
@@ -68,8 +68,8 @@ const CORE_TOOLS = [
     },
     {
         name: "site_navigate",
-        descZh: "控制网页导航切换到指定页面，支持传入 projectId 直接进入对应画布，或传入 path 切换路由（如 /image, /video, /assets）。",
-        descEn: "Navigate browser page. Supports direct entry via projectId or route switching via path.",
+        descZh: "控制网页导航切换到指定页面，支持传入 projectId 直接进入对应画布，或传入 path 切换路由（如 /assets, /config）。",
+        descEn: "Navigate browser page. Supports direct entry via projectId or route switching via path (e.g. /assets, /config).",
         tag: "页面控制",
         readOnly: false,
     },
@@ -82,9 +82,9 @@ const CORE_TOOLS = [
     },
     {
         name: "assets_list",
-        descZh: "获取本地资产库素材列表，包含已沉淀的图片与参考图。",
+        descZh: "获取本地资产库资产列表，包含已沉淀的图片、视频与文本。",
         descEn: "List media assets stored in local asset library.",
-        tag: "素材检索",
+        tag: "资产检索",
         readOnly: true,
     },
     {

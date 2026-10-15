@@ -9,9 +9,9 @@ const AssetsPage = lazy(() => import("@/pages/assets"));
 const CanvasPage = lazy(() => import("@/pages/canvas"));
 const CanvasProjectPage = lazy(() => import("@/pages/canvas/project"));
 const ConfigPage = lazy(() => import("@/pages/config"));
-const ImagePage = lazy(() => import("@/pages/image"));
+
 const McpDocsPage = lazy(() => import("@/pages/mcp"));
-const VideoPage = lazy(() => import("@/pages/video"));
+
 const NotFound = lazy(() => import("@/pages/not-found"));
 
 export const router = createBrowserRouter([
@@ -26,8 +26,8 @@ export const router = createBrowserRouter([
         ),
         children: [
             { path: "/", element: <HomePage /> },
-            { path: "/image", element: <ImagePage /> },
-            { path: "/video", element: <VideoPage /> },
+            { path: "/image", element: <Navigate to="/canvas" replace /> },
+            { path: "/video", element: <Navigate to="/canvas" replace /> },
             { path: "/assets", element: <AssetsPage /> },
             { path: "/mcp", element: <McpDocsPage /> },
             { path: "/prompts", element: <Navigate to="/mcp" replace /> },

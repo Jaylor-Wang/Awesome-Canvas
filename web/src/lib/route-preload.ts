@@ -6,8 +6,6 @@
 export const preloadRoute = {
     canvasProject: () => import("@/pages/canvas/project"),
     canvas: () => import("@/pages/canvas"),
-    image: () => import("@/pages/image"),
-    video: () => import("@/pages/video"),
     assets: () => import("@/pages/assets"),
     mcp: () => import("@/pages/mcp"),
     config: () => import("@/pages/config"),

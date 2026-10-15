@@ -46,7 +46,7 @@ const modelGroups: ModelGroup[] = [
     { capability: "audio", modelKey: "audioModel", labelKey: "config.preferences.defaultAudioModel" },
 ];
 
-const webdavDomainKeys: AppSyncDomainKey[] = ["canvas", "assets", "image-workbench", "video-workbench"];
+const webdavDomainKeys: AppSyncDomainKey[] = ["canvas", "assets"];
 function createWebdavDomainProgress(): Record<AppSyncDomainKey, WebdavDomainProgress> {
     return webdavDomainKeys.reduce(
         (progress, key) => ({
@@ -428,8 +428,6 @@ function WebdavProgressGrid({ progress, t }: { progress: Record<AppSyncDomainKey
 }
 
 function domainTranslationKey(domain: AppSyncDomainKey) {
-    if (domain === "image-workbench") return "imageWorkbench";
-    if (domain === "video-workbench") return "videoWorkbench";
     return domain;
 }
 

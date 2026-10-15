@@ -1,17 +1,9 @@
-import { ImagePlus, Images, Maximize2, Settings2, Terminal, Video } from "lucide-react";
+import { Images, Maximize2, Settings2, Terminal } from "lucide-react";
 
 export const navigationTools = [
     {
         slug: "canvas",
         icon: Maximize2,
-    },
-    {
-        slug: "image",
-        icon: ImagePlus,
-    },
-    {
-        slug: "video",
-        icon: Video,
     },
     {
         slug: "assets",

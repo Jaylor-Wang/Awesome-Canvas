@@ -158,7 +158,7 @@ All write operations are guarded by a 120-second timeout. Structured error prefi
 - **Purpose**: Immediately execute image/video/audio generation on a config node.
 
 ### 5. `generation_get_status`
-- **Purpose**: Query asynchronous generation progress by `taskId` or canvas `nodeIds`. Supports `wait: true` long-polling until completion or timeout to eliminate agent polling loops.
+- **Purpose**: Query asynchronous generation progress by canvas `nodeIds`. Supports `wait: true` long-polling until completion or timeout to eliminate agent polling loops.
 ### 6. `canvas_list_projects`
 - **Purpose**: List all canvas projects stored locally in IndexedDB.
 

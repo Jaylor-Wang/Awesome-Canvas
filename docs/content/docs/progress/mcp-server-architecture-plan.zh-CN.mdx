@@ -78,12 +78,10 @@ description: 梳理画布现有工具资产与传输层架构，规划将内置 
 | | `canvas_generate_image/video/...` | 浏览器前端 | **是** | 一步到位创建节点并触发画布后台生图/生视频 |
 | | `canvas_run_generation` | 浏览器前端 | **是** | 手动触发已有节点的生成动作 |
 | | `generation_get_status` | 浏览器前端 | 否 | 查询任务生成状态（排队中、生成中、完成、失败） |
-| **站点与素材 (10个)** | `site_navigate` | 浏览器前端 | **是** | 跳转到 `/canvas/:id`、`/image`、`/video`、`/assets` 等 |
+| **站点与资产 (6个)** | `site_navigate` | 浏览器前端 | **是** | 跳转到 `/canvas/:id`、`/assets` 等 |
 | | `canvas_list_projects` | 浏览器前端 | 否 | 读取本地 `localforage` 画布工程列表 |
-| | `workbench_image_*` | 浏览器前端 | **是** | 读取生图工作台配置 / 在工作台提交生图任务 |
-| | `workbench_video_*` | 浏览器前端 | **是** | 读取视频工作台配置 / 在工作台提交生成任务 |
 | | `prompts_search` | 浏览器前端 | **是** | 检索本地提示词模板库，支持直接在画布创建节点 |
-| | `assets_list / assets_add` | 浏览器前端 | **是** | 检索或新增“我的素材” |
+| | `assets_list / assets_add` | 浏览器前端 | **是** | 检索或新增“我的资产” |
 
 ### 2.2 外部 Agent 工具暴露优化策略
 外部 Agent（如 OMP、Claude Code CLI）受限于 Context Window，工具过多容易引起决策幻觉。因此实行**分层暴露策略**：
@@ -94,7 +92,7 @@ description: 梳理画布现有工具资产与传输层架构，规划将内置 
    - 高阶生成：`canvas_create_generation_flow`、`canvas_run_generation`、`generation_get_status`
    - 工程与路由：`canvas_list_projects`、`site_navigate`
    - 模板与资产联动：`prompts_search`、`assets_list`、`assets_add`
-2. **扩展模式（Extended Mode，全量 35 个）**：支持 `--full-tools` 命令行参数开启，用于细粒度自动化脚本或测试。
+2. **扩展模式（Extended Mode，全量 31 个）**：支持 `--full-tools` 命令行参数开启，用于细粒度自动化脚本或测试。所有多模态生成统一由画布原子节点与工作流承载。
 3. **MCP Resources 支持**：
    注册标准资源 `canvas://current/state`，允许外部 Agent 直接将画布状态注入上下文，省去显式 tool_call 往返。
 

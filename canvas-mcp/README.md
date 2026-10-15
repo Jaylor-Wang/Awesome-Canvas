@@ -106,8 +106,8 @@ mcp:
 | `canvas_list_projects` | 工程 | 列出用户本地浏览器存储的工程列表。 |
 | `site_navigate` | 导航 | 切换前端路由页面。支持传 `projectId` 快速直达目标画布，或传 `path` 切换到 `/image`、`/video`、`/assets` 等页面。 |
 | `prompts_search` | 模板 | 检索提示词模板库（生图/生视频），支持根据模板直接在画布创建节点。 |
-| `assets_list` | 资产 | 列出用户本地素材库（参考图、视频、文本）。 |
-| `assets_add` | 资产 | 将文本、图片或指定画布节点成果（`nodeId`）一键沉淀至用户素材库。 |
+| `assets_list` | 资产 | 列出用户本地资产库（参考图、视频、文本）。 |
+| `assets_add` | 资产 | 将文本、图片或指定画布节点成果（`nodeId`）一键沉淀至用户资产库。 |
 
 ---
 

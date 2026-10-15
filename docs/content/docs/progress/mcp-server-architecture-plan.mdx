@@ -51,7 +51,7 @@ The current "built-in agent" is a multi-tier, multi-protocol system:
 
 ## 2. Core Analysis
 
-### 2.1 Tool Inventory (35 Tools)
+### 2.1 Tool Inventory (31 Tools)
 
 | Category | Tool Name | Execution Site | Write Ops? | Description |
 | :--- | :--- | :--- | :---: | :--- |
@@ -74,17 +74,15 @@ The current "built-in agent" is a multi-tier, multi-protocol system:
 | | `canvas_generate_image/video/...` | Frontend Browser | **Yes** | Direct creation + trigger media generation |
 | | `canvas_run_generation` | Frontend Browser | **Yes** | Trigger generation on existing nodes |
 | | `generation_get_status` | Frontend Browser | No | Query generation task status |
-| **Site & Assets (10)** | `site_navigate` | Frontend Browser | **Yes** | Navigate between projects & workbenches |
+| **Site & Assets (6)** | `site_navigate` | Frontend Browser | **Yes** | Navigate between projects & assets |
 | | `canvas_list_projects` | Frontend Browser | No | List projects stored in local storage |
-| | `workbench_image_*` | Frontend Browser | **Yes** | Inspect/trigger image generation workbench |
-| | `workbench_video_*` | Frontend Browser | **Yes** | Inspect/trigger video generation workbench |
 | | `prompts_search` | Frontend Browser | **Yes** | Search prompt templates & directly create canvas nodes |
 | | `assets_list / assets_add` | Frontend Browser | **Yes** | Read or add assets to user asset store |
 
 ### 2.2 Tool Tiering for External Agents
 To avoid context window bloat and agent confusion:
 - **Core Mode (Default, 10 Tools)**: `canvas_get_state`, `canvas_apply_ops`, `canvas_create_generation_flow`, `canvas_run_generation`, `generation_get_status`, `canvas_list_projects`, `site_navigate`, `prompts_search`, `assets_list`, `assets_add`.
-- **Extended Mode (All 35 Tools)**: Activated via `--full-tools` flag.
+- **Extended Mode (All 31 Tools)**: Activated via `--full-tools` flag. Multi-modal generation is 100% unified under canvas atomic nodes and workflows.
 - **MCP Resources**: Expose `canvas://current/state` for automatic context injection without explicit tool calls.
 
 ### 2.3 Target Transport Architecture (Full-Duplex WebSocket)
