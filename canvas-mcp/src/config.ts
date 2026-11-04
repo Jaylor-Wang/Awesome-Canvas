@@ -11,7 +11,14 @@ export const AGENT_PROMPT = fs.readFileSync(new URL("../agent-instructions.md", 
 const initializedWorkspaces = new Set<string>();
 
 export type SiteWorkspaceConfig = { workspacePath: string };
-export type CanvasAgentConfig = { url: string; token: string; origins?: string[]; workspace?: SiteWorkspaceConfig };
+export type CanvasAgentConfig = {
+    url: string;
+    token: string;
+    origins?: string[];
+    workspace?: SiteWorkspaceConfig;
+    mode?: "core" | "all";
+    timeoutSeconds?: number;
+};
 
 /** 读取本地 Canvas Agent 配置，不存在时生成默认配置。 */
 export function loadConfig(create = false): CanvasAgentConfig {
@@ -21,9 +28,16 @@ export function loadConfig(create = false): CanvasAgentConfig {
             config.workspace.workspacePath = config.workspace.workspacePath.replace(".infinite-canvas", ".awesome-canvas");
             saveConfig(config);
         }
+        if (!config.mode) config.mode = "core";
+        if (typeof config.timeoutSeconds !== "number") config.timeoutSeconds = 60;
         return config;
     } catch {
-        const config = { url: `http://127.0.0.1:${Number(process.env.PORT) || DEFAULT_PORT}`, token: crypto.randomBytes(18).toString("hex") };
+        const config: CanvasAgentConfig = {
+            url: `http://127.0.0.1:${Number(process.env.PORT) || DEFAULT_PORT}`,
+            token: crypto.randomBytes(18).toString("hex"),
+            mode: "core",
+            timeoutSeconds: 60,
+        };
         if (create) saveConfig(config);
         return config;
     }

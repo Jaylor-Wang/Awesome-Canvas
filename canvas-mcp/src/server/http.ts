@@ -41,12 +41,66 @@ export function startHttpServer() {
 
     // 基础探活与配置
     app.get("/health", (_req, res) => res.json(session.health()));
-    app.get("/config", (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, hasToken: true, token: config.token }));
+    app.get("/config", (_req, res) => {
+        const latest = loadConfig(false);
+        res.json({
+            ok: true,
+            protocolVersion: AGENT_PROTOCOL_VERSION,
+            url: config.url,
+            hasToken: true,
+            token: config.token,
+            mode: latest.mode || "core",
+            timeoutSeconds: latest.timeoutSeconds || 60,
+        });
+    });
 
     // 鉴权中间件
     app.use((req, res, next) => {
         if (validToken(req, requestUrl(req, config), config.token)) return next();
         res.status(401).json({ ok: false, error: "invalid token" });
+    });
+
+    // 网关与智能体当前配置
+    app.get("/api/config", (_req, res) => {
+        const latest = loadConfig(false);
+        res.json({
+            ok: true,
+            url: config.url,
+            token: config.token,
+            mode: latest.mode || "core",
+            timeoutSeconds: latest.timeoutSeconds || 60,
+            workspacePath: latest.workspace?.workspacePath || "",
+        });
+    });
+
+    // 更新网关智能体参数（模式与超时）
+    app.post("/api/config", (req, res) => {
+        const { mode, timeoutSeconds } = req.body || {};
+        const latest = loadConfig(false);
+        let updated = false;
+
+        if (mode === "core" || mode === "all") {
+            latest.mode = mode;
+            config.mode = mode;
+            updated = true;
+        }
+
+        if (typeof timeoutSeconds === "number" && Number.isFinite(timeoutSeconds)) {
+            const clamped = Math.max(60, Math.min(600, Math.round(timeoutSeconds / 30) * 30));
+            latest.timeoutSeconds = clamped;
+            config.timeoutSeconds = clamped;
+            updated = true;
+        }
+
+        if (updated) {
+            saveConfig(latest);
+        }
+
+        res.json({
+            ok: true,
+            mode: latest.mode || "core",
+            timeoutSeconds: latest.timeoutSeconds || 60,
+        });
     });
 
     // SSE 兜底长连接

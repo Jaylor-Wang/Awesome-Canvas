@@ -8,6 +8,7 @@ import { ModelPicker } from "@/components/model-picker";
 import { ChannelEditorDrawer } from "@/components/layout/channel-editor-drawer";
 import { ConfigLocalProxy } from "@/components/layout/config-local-proxy";
 import { ConfigLocalStorage } from "@/components/layout/config-local-storage";
+import { ConfigAgentPanel } from "@/components/config/config-agent-panel";
 import type { AppLocale } from "@/i18n";
 import { exportAppConfig, importAppConfig } from "@/services/config-file";
 import { syncAppDataToWebdav, type AppSyncDomainKey, type AppSyncProgressEvent } from "@/services/app-sync";
@@ -327,6 +328,11 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                         key: "local-storage",
                         label: t("config.tabs.localStorage"),
                         children: <ConfigLocalStorage active={activeTab === "local-storage"} />,
+                    },
+                    {
+                        key: "agent",
+                        label: t("config.tabs.agent"),
+                        children: <ConfigAgentPanel />,
                     },
                 ]}
             />

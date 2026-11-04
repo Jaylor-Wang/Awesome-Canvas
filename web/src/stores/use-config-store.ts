@@ -65,7 +65,7 @@ export {
     buildApiUrl,
 };
 
-export type ConfigTabKey = "channels" | "local-proxy" | "preferences" | "webdav" | "local-storage";
+export type ConfigTabKey = "channels" | "local-proxy" | "preferences" | "webdav" | "local-storage" | "agent";
 export const CONFIG_STORE_KEY = "infinite-canvas:ai_config_store";
 
 export type AiConfig = ModelConfigState & {
