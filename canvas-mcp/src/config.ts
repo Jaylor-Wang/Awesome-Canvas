@@ -16,7 +16,12 @@ export type CanvasAgentConfig = { url: string; token: string; origins?: string[]
 /** 读取本地 Canvas Agent 配置，不存在时生成默认配置。 */
 export function loadConfig(create = false): CanvasAgentConfig {
     try {
-        return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as CanvasAgentConfig;
+        const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as CanvasAgentConfig;
+        if (config.workspace?.workspacePath?.includes(".infinite-canvas")) {
+            config.workspace.workspacePath = config.workspace.workspacePath.replace(".infinite-canvas", ".awesome-canvas");
+            saveConfig(config);
+        }
+        return config;
     } catch {
         const config = { url: `http://127.0.0.1:${Number(process.env.PORT) || DEFAULT_PORT}`, token: crypto.randomBytes(18).toString("hex") };
         if (create) saveConfig(config);
