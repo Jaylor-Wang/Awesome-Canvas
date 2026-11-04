@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import http from "node:http";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
@@ -24,11 +26,119 @@ function localVersionManifest(): Plugin {
         },
     };
 }
+
+/** 守护插件：开发模式下随前端自动静默拉起 canvas-mcp 网关（端口 17371），退出时自动释放。 */
+function canvasGatewayPlugin(): Plugin {
+    let gatewayProcess: ChildProcess | null = null;
+
+    const checkPortAlive = (port: number): Promise<boolean> => {
+        return new Promise((resolve) => {
+            const req = http.get(`http://127.0.0.1:${port}/health`, (res) => {
+                resolve(res.statusCode === 200);
+            });
+            req.on("error", () => resolve(false));
+            req.setTimeout(600, () => {
+                req.destroy();
+                resolve(false);
+            });
+        });
+    };
+
+    const cleanup = () => {
+        if (gatewayProcess && !gatewayProcess.killed) {
+            try {
+                gatewayProcess.kill();
+            } catch {}
+            gatewayProcess = null;
+        }
+    };
+
+    return {
+        name: "canvas-mcp-gateway-supervisor",
+        apply: "serve",
+        async configureServer(server) {
+            if (process.env.VITEST || process.env.CANVAS_MCP_AUTO_START === "false" || process.env.DISABLE_CANVAS_MCP === "true") {
+                return;
+            }
+
+            const isAlive = await checkPortAlive(17371);
+            if (isAlive) {
+                server.config.logger.info("[canvas-mcp] Existing gateway detected on port 17371 (keeping active)", { timestamp: true });
+                return;
+            }
+
+            const mcpDir = resolve(webDir, "../canvas-mcp");
+            const distEntry = resolve(mcpDir, "dist/index.js");
+            const tsxCli = resolve(mcpDir, "node_modules/tsx/dist/cli.mjs");
+            const srcEntry = resolve(mcpDir, "src/index.ts");
+
+            let execArgs: string[] = [];
+            const hasDist = existsSync(distEntry);
+            const hasTsx = existsSync(tsxCli) && existsSync(srcEntry);
+
+            if (hasDist && hasTsx) {
+                const distMtime = statSync(distEntry).mtimeMs;
+                const srcMtime = statSync(srcEntry).mtimeMs;
+                execArgs = srcMtime > distMtime ? [tsxCli, srcEntry] : [distEntry];
+            } else if (hasDist) {
+                execArgs = [distEntry];
+            } else if (hasTsx) {
+                execArgs = [tsxCli, srcEntry];
+            } else {
+                server.config.logger.warn("[canvas-mcp] Neither dist/index.js nor tsx found. Gateway auto-start skipped.", { timestamp: true });
+                return;
+            }
+
+            try {
+                gatewayProcess = spawn(process.execPath, execArgs, {
+                    cwd: mcpDir,
+                    stdio: ["ignore", "pipe", "pipe"],
+                    env: { ...process.env, PORT: "17371" },
+                });
+
+                gatewayProcess.stdout?.on("data", (chunk: Buffer) => {
+                    const text = chunk.toString();
+                    for (const rawLine of text.split("\n")) {
+                        const line = rawLine.trim();
+                        if (line) {
+                            server.config.logger.info(`[canvas-mcp] ${line}`, { timestamp: true });
+                        }
+                    }
+                });
+
+                gatewayProcess.stderr?.on("data", (chunk: Buffer) => {
+                    const text = chunk.toString();
+                    for (const rawLine of text.split("\n")) {
+                        const line = rawLine.trim();
+                        if (line) {
+                            server.config.logger.warn(`[canvas-mcp] ${line}`, { timestamp: true });
+                        }
+                    }
+                });
+
+                gatewayProcess.on("exit", (code) => {
+                    if (code !== 0 && code !== null) {
+                        server.config.logger.warn(`[canvas-mcp] Process exited with code ${code}`, { timestamp: true });
+                    }
+                });
+            } catch (err) {
+                server.config.logger.error(`[canvas-mcp] Failed to launch gateway: ${String(err)}`, { timestamp: true });
+            }
+
+            server.httpServer?.on("close", cleanup);
+            process.once("exit", cleanup);
+            process.once("SIGINT", cleanup);
+            process.once("SIGTERM", cleanup);
+        },
+    };
+}
+
 export default defineConfig({
     base: process.env.VITE_BASE || "/",
     plugins: [
         react(),
         localVersionManifest(),
+        canvasGatewayPlugin(),
         visualizer({ open: false, filename: "dist/stats.html", gzipSize: true }),
     ],
     resolve: {

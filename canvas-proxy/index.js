@@ -128,5 +128,5 @@ const host = readArg(args, "host", process.env.HOST || "127.0.0.1");
 
 createProxyServer().listen(port, host, () => {
     console.log(`${pkg.name} v${pkg.version} listening on http://${host}:${port}`);
-    console.log(`Fill this address into Infinite Canvas → 配置 → 本地代理: http://${host}:${port}`);
+    console.log(`Fill this address into Awesome Canvas → 配置 → 本地代理: http://${host}:${port}`);
 });

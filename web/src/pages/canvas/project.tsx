@@ -24,7 +24,7 @@ import { CanvasNodeSplitDialog } from "@/components/canvas/canvas-node-split-dia
 import { CanvasNodeUpscaleDialog } from "@/components/canvas/canvas-node-upscale-dialog";
 import { CanvasNodeHoverToolbar, CanvasNodeInfoModal } from "@/components/canvas/canvas-node-hover-toolbar";
 import { CanvasSelectionToolbar } from "@/components/canvas/canvas-selection-toolbar";
-import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
+import { AwesomeCanvas } from "@/components/canvas/infinite-canvas";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
 import { CanvasNode } from "@/components/canvas/canvas-node";
 import { CanvasNodePromptPanel } from "@/components/canvas/canvas-node-prompt-panel";
@@ -74,10 +74,10 @@ export default function CanvasPage() {
 
     if (!mounted) return <CanvasRefreshShell />;
 
-    return <InfiniteCanvasPage />;
+    return <AwesomeCanvasPage />;
 }
 
-function InfiniteCanvasPage() {
+function AwesomeCanvasPage() {
     const { message, modal } = App.useApp();
     const { t } = useTranslation();
     // Subscribe to the registry version so plugin registration changes rerender the canvas.
@@ -1057,7 +1057,7 @@ function InfiniteCanvasPage() {
                     onRedo={redoCanvas}
                 />
 
-                <InfiniteCanvas
+                <AwesomeCanvas
                     containerRef={containerRef}
                     viewport={viewport}
                     tool={canvasTool}
@@ -1160,7 +1160,7 @@ function InfiniteCanvasPage() {
                             onClose={() => setNodeCreatePosition(null)}
                         />
                     ) : null}
-                </InfiniteCanvas>
+                </AwesomeCanvas>
 
                 <CanvasNodeHoverToolbar
                     node={isNodeDragging || isNodeResizing || nodeImageSettingsOpen || expandedBatchNodeIds.has(toolbarNode?.id || "") ? null : toolbarNode}

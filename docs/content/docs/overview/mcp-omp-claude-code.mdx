@@ -7,7 +7,7 @@ description: Control Awesome Canvas using OMP or Claude Code CLI via standard MC
 
 Awesome Canvas exposes atomic canvas tools and real-time resources to external AI agents via the standard **Model Context Protocol (MCP)**.
 
-This project exclusively supports and optimizes for two professional CLI agents: **OMP (Open Agent Platform)** and **Claude Code CLI**. There is no need to open cluttered chat panels inside the canvas; control and orchestrate the infinite canvas directly inside your primary terminal workflow.
+This project exclusively supports and optimizes for two professional CLI agents: **OMP (Open Agent Platform)** and **Claude Code CLI**. There is no need to open cluttered chat panels inside the canvas; control and orchestrate the awesome canvas directly inside your primary terminal workflow.
 
 ---
 
@@ -22,7 +22,10 @@ npm run dev
 Open `http://localhost:3000` in your browser and enter any canvas project (keep the tab open).
 
 ### Step 2: Start the Canvas MCP Gateway
-In another terminal, start the MCP HTTP/WebSocket gateway (listens on `127.0.0.1:17371` by default):
+
+> **Developer Experience**: In `web` dev mode (`npm run dev`), the built-in Vite supervisor plugin **automatically starts the background gateway** (port 17371) alongside the frontend. **Manual execution of this step is generally no longer required!**
+> 
+> If running against a production build or standalone environment, start it manually via:
 ```bash
 cd canvas-mcp
 npm run build
@@ -77,7 +80,7 @@ The agent will execute `canvas_apply_ops` and generate the node instantly on you
 ## 2. Architecture & Core Concepts
 
 ### 1. Why Must the Browser Tab Remain Open?
-- **Local-First & Client-Side Execution**: Infinite canvas matrix transforms, node bounding boxes, IndexedDB asset caches, and direct API calls to AI generation services are executed locally inside the browser.
+- **Local-First & Client-Side Execution**: Awesome canvas matrix transforms, node bounding boxes, IndexedDB asset caches, and direct API calls to AI generation services are executed locally inside the browser.
 - **Fail-Fast Protection**: If the browser tab is not open or not on an active canvas project, MCP tools immediately return a structured `[NO_CANVAS]` error, preventing hallucinated loops.
 
 ### 2. `--core` (10 Atomic Tools) vs Full Toolset

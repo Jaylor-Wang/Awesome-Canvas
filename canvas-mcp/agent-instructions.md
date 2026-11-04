@@ -1,6 +1,6 @@
 # Awesome Canvas MCP
 
-你正在帮助用户操作 Awesome Canvas 多模态无限画布。外部智能体（OMP / Claude Code CLI）通过本 MCP 协议直接协同控制前端画布。
+你正在帮助用户操作 Awesome Canvas 多模态极限画布。外部智能体（OMP / Claude Code CLI）通过本 MCP 协议直接协同控制前端画布。
 
 ## 核心交互原则
 

@@ -2,7 +2,7 @@
 
 Awesome Canvas 内置标准 **Model Context Protocol (MCP)** 服务端与轻量化 WebSocket 通信网关。
 
-通过本地 stdio MCP 协议，外部命令行智能体（专属支持 **OMP** 与 **Claude Code CLI**）可直接、高效、低延迟地操作与编排浏览器中的无限画布。
+通过本地 stdio MCP 协议，外部命令行智能体（专属支持 **OMP** 与 **Claude Code CLI**）可直接、高效、低延迟地操作与编排浏览器中的极限画布。
 
 前端网页通过全双工 WebSocket 网关（`/canvas-bridge`）直连，工具调用端到端往返耗时低至毫秒级（约 2~10ms），并提供完整的前端 Undo/Redo 安全撤销保障。
 

@@ -225,10 +225,10 @@ export type PluginTemplate = { label: string; script: string };
 
 export function getPluginTemplates(): Record<ModelCapability, PluginTemplate[]> {
     return {
-    image: [
-        {
-            label: i18n.t("modelPlugin.templates.openai"),
-            script: `/**
+        image: [
+            {
+                label: i18n.t("modelPlugin.templates.openai"),
+                script: `/**
  * OpenAI image generation and editing.
  * Text-to-image uses POST /v1/images/generations (JSON) when images is empty.
  * Image editing uses POST /v1/images/edits (multipart) when images has data URLs.
@@ -320,10 +320,10 @@ return await generateImage({
   apiKey,
   request,
 });`,
-        },
-        {
-            label: i18n.t("modelPlugin.templates.gemini"),
-            script: `/**
+            },
+            {
+                label: i18n.t("modelPlugin.templates.gemini"),
+                script: `/**
  * Gemini image generation via models/{model}:generateContent.
  * Reference images go into parts.inline_data. size maps to aspectRatio; quality maps to imageSize.
  * @param {string} prompt
@@ -432,12 +432,118 @@ return await generateImage({
   apiKey,
   request,
 });`,
-        },
-    ],
-    video: [
-        {
-            label: i18n.t("modelPlugin.templates.openai"),
-            script: `/**
+            },
+            {
+                label: i18n.t("modelPlugin.templates.runninghub"),
+                script: `/**
+ * RunningHub ComfyUI image workflow.
+ * POST /openapi/v2/run/workflow/{workflowId}, then poll POST /openapi/v2/query.
+ * @param {string} prompt
+ * @param {string[]} images - reference images as data URLs
+ * @param {object} params
+ * @param {string} params.size - output size
+ * @param {string} model - model name or workflowId (e.g. "2109907990638850050")
+ * @param {string} baseUrl - defaults to "https://www.runninghub.cn"
+ * @param {string} apiKey - RunningHub API Key
+ * @param {function} request
+ * @param {function} poll
+ * @returns {Promise<string[]>} image URLs
+ */
+async function generateImage({
+  prompt,
+  images,
+  params,
+  model,
+  baseUrl,
+  apiKey,
+  request,
+  poll,
+}) {
+  const host = (baseUrl || "").trim().replace(/\\/+$/, "") || "https://www.runninghub.cn";
+  const workflowId = (model || "").trim().match(/\\d{15,22}/)?.[0] || "2109907990638850050";
+
+  const nodeInfoList = [];
+  if (prompt) {
+    nodeInfoList.push({
+      nodeId: "6",
+      fieldName: "text",
+      fieldValue: prompt,
+    });
+  }
+  if (images && images.length > 0) {
+    nodeInfoList.push({
+      nodeId: "1",
+      fieldName: "image",
+      fieldValue: images[0],
+    });
+  }
+
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: \`Bearer \${apiKey}\`,
+  };
+
+  const createRes = await request({
+    method: "post",
+    url: \`\${host}/openapi/v2/run/workflow/\${workflowId}\`,
+    headers,
+    data: {
+      workflowId,
+      addMetadata: false,
+      instanceType: "default",
+      nodeInfoList,
+    },
+  });
+
+  const taskId = createRes?.taskId || createRes?.data?.taskId;
+  if (!taskId) {
+    const errorMsg = createRes?.errorMessage || createRes?.message || createRes?.msg || "Failed to create RunningHub task";
+    throw new Error(errorMsg);
+  }
+
+  return await poll(
+    async () => {
+      const state = await request({
+        method: "post",
+        url: \`\${host}/openapi/v2/query\`,
+        headers,
+        data: { taskId },
+      });
+
+      const status = state?.status || state?.data?.status;
+      if (status === "SUCCESS") {
+        const results = state?.results || state?.data?.results || [];
+        const urls = results.map((item) => item?.url).filter(Boolean);
+        if (!urls.length) throw new Error("RunningHub did not return an output URL");
+        return urls;
+      }
+      if (status === "FAILED") {
+        const reason = state?.errorMessage || state?.failedReason?.message || state?.msg || "RunningHub task failed";
+        throw new Error(reason);
+      }
+      return null;
+    },
+    (result) => result,
+    { intervalMs: 3000, timeoutMs: 300000 },
+  );
+}
+
+return await generateImage({
+  prompt,
+  images,
+  params,
+  model,
+  baseUrl,
+  apiKey,
+  request,
+  poll,
+});`,
+            },
+        ],
+        video: [
+            {
+                label: i18n.t("modelPlugin.templates.openai"),
+                script: `/**
  * OpenAI-compatible video: POST /v1/videos (multipart), then poll GET /v1/videos/{id}.
  * Do not set Content-Type on FormData; the browser adds the boundary.
  * @param {string} prompt
@@ -555,10 +661,10 @@ return await generateVideo({
   request,
   poll,
 });`,
-        },
-        {
-            label: i18n.t("modelPlugin.templates.gemini"),
-            script: `/**
+            },
+            {
+                label: i18n.t("modelPlugin.templates.gemini"),
+                script: `/**
  * Gemini Veo video: POST models/{model}:predictLongRunning, then poll the operation.
  * First/last-frame mode: images[0] -> image, images[1] -> lastFrame.
  * Reference mode: all images -> referenceImages.
@@ -715,12 +821,180 @@ return await generateVideo({
   request,
   poll,
 });`,
-        },
-    ],
-    audio: [
-        {
-            label: i18n.t("modelPlugin.templates.openai"),
-            script: `/**
+            },
+            {
+                label: i18n.t("modelPlugin.templates.runninghub"),
+                script: `/**
+ * RunningHub ComfyUI video workflow (YZ金鱼-MiniMax H3 终极篇-文武双全).
+ * 自动自适应切换【文戏】与【武戏】模式：
+ * - 文戏模式：10 步 (一采 6 步 + 二采 4 步)，极速出片，画风细腻去油腻。
+ * - 武戏模式：12 步 (一采 6 步 + 二采 6 步)，开启武打 LoRA 与动作速度，防止高动态崩坏。
+ * - 识别规则：提示词命中打斗/武术等动作词，或前缀带有 #武戏 / #文戏 显式标记。
+ * - 图生视频：画布连接或上传参考图时，自动载入参考底图。
+ *
+ * @param {string} prompt - 提示词 (支持前缀加 #武戏 或 #文戏 强制切换)
+ * @param {string[]} images - 参考图 (有图即自动走图生视频模式)
+ * @param {File[]} videos - 参考视频
+ * @param {File[]} audios - 参考音频
+ * @param {object} params
+ * @param {string|number} params.seconds - 时长
+ * @param {string} params.size - 尺寸
+ * @param {string} model - 模型名或工作流 ID (如 "2109907990638850050")
+ * @param {string} baseUrl - 接口地址，默认 "https://www.runninghub.cn"
+ * @param {string} apiKey - RunningHub API Key
+ * @param {function} request
+ * @param {function} poll
+ * @returns {Promise<{url: string}>}
+ */
+async function generateVideo({
+  prompt,
+  images,
+  videos,
+  audios,
+  params,
+  model,
+  baseUrl,
+  apiKey,
+  request,
+  poll,
+}) {
+  const host = (baseUrl || "").trim().replace(/\\/+$/, "") || "https://www.runninghub.cn";
+  const workflowId = (model || "").trim().match(/\\d{15,22}/)?.[0] || "2109907990638850050";
+
+  // 1. 语义与显式标签自适应识别模式
+  const trimmedPrompt = (prompt || "").trim();
+  const forceAction = /^[#【\\[](武戏|action|fight)[】\\]]/i.test(trimmedPrompt);
+  const forceNarrative = /^[#【\\[](文戏|drama|narrative)[】\\]]/i.test(trimmedPrompt);
+  const actionKeywords = /(打斗|武打|武术|挥剑|出拳|踢腿|跑动|追逐|打架|攻击|翻滚|轻功|对决|格斗|空翻|跳跃|闪避|刺出|劈砍|激战|飞身|刀光剑影|交锋|交战|身法|连招|出招|比武|fight|action|martial\\s+arts|sword|punch|kick|run|chase|battle|combat|jump|dodge|flip|duel)/i;
+  const isActionScene = forceAction || (!forceNarrative && actionKeywords.test(trimmedPrompt));
+
+  // 剥离指令标签，保留纯净提示词
+  const cleanPrompt = trimmedPrompt.replace(/^[#【\\[](武戏|文戏|action|drama|narrative|fight)[】\\]]\\s*/i, "");
+
+  // 2. 动态调节采样步数与动作速度
+  const totalSteps = isActionScene ? 12 : 10;
+  const firstPassSteps = 6;
+  const actionSpeed = isActionScene ? 3 : 0; // 武戏推荐速度默认 3 (-10 ~ +10)
+
+  // 3. 构建节点参数覆盖列表 (nodeInfoList)
+  const nodeInfoList = [];
+
+  // 提示词节点
+  if (cleanPrompt) {
+    nodeInfoList.push({
+      nodeId: "6",
+      fieldName: "text",
+      fieldValue: cleanPrompt,
+    });
+  }
+
+  // 图生视频参考底图输入
+  if (images && images.length > 0) {
+    nodeInfoList.push({
+      nodeId: "1",
+      fieldName: "image",
+      fieldValue: images[0],
+    });
+  }
+
+  // 二次采样步数自适应 (文戏 6+4, 武戏 6+6)
+  nodeInfoList.push(
+    {
+      nodeId: "174",
+      fieldName: "steps",
+      fieldValue: totalSteps,
+    },
+    {
+      nodeId: "174",
+      fieldName: "first_steps",
+      fieldValue: firstPassSteps,
+    }
+  );
+
+  // 武打 LoRA 开关与动作速度滑块
+  nodeInfoList.push(
+    {
+      nodeId: "135",
+      fieldName: "boolean",
+      fieldValue: isActionScene,
+    },
+    {
+      nodeId: "141",
+      fieldName: "speed",
+      fieldValue: actionSpeed,
+    }
+  );
+
+  // 4. 发起异步生成任务
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: \`Bearer \${apiKey}\`,
+  };
+
+  const createRes = await request({
+    method: "post",
+    url: \`\${host}/openapi/v2/run/workflow/\${workflowId}\`,
+    headers,
+    data: {
+      workflowId,
+      addMetadata: false,
+      instanceType: "default",
+      nodeInfoList,
+    },
+  });
+
+  const taskId = createRes?.taskId || createRes?.data?.taskId;
+  if (!taskId) {
+    const errorMsg = createRes?.errorMessage || createRes?.message || createRes?.msg || "创建 RunningHub 任务失败";
+    throw new Error(errorMsg);
+  }
+
+  // 5. 轮询任务完成状态
+  return await poll(
+    async () => {
+      const state = await request({
+        method: "post",
+        url: \`\${host}/openapi/v2/query\`,
+        headers,
+        data: { taskId },
+      });
+
+      const status = state?.status || state?.data?.status;
+      if (status === "SUCCESS") {
+        const results = state?.results || state?.data?.results || [];
+        const resultUrl = results[0]?.url;
+        if (!resultUrl) throw new Error("RunningHub 未返回生成的文件链接");
+        return { url: resultUrl };
+      }
+      if (status === "FAILED") {
+        const reason = state?.errorMessage || state?.failedReason?.message || state?.msg || "RunningHub 任务执行失败";
+        throw new Error(reason);
+      }
+      return null;
+    },
+    (result) => result,
+    { intervalMs: 3000, timeoutMs: 600000 },
+  );
+}
+
+return await generateVideo({
+  prompt,
+  images,
+  videos,
+  audios,
+  params,
+  model,
+  baseUrl,
+  apiKey,
+  request,
+  poll,
+});`,
+            },
+        ],
+        audio: [
+            {
+                label: i18n.t("modelPlugin.templates.openai"),
+                script: `/**
  * OpenAI speech: POST /v1/audio/speech.
  * @param {string} prompt - text to speak
  * @param {object} params
@@ -774,10 +1048,10 @@ return await generateAudio({
   apiKey,
   request,
 });`,
-        },
-        {
-            label: i18n.t("modelPlugin.templates.gemini"),
-            script: `/**
+            },
+            {
+                label: i18n.t("modelPlugin.templates.gemini"),
+                script: `/**
  * Gemini TTS: POST models/{model}:generateContent with AUDIO modality.
  * Audio bytes are returned in inlineData.data (base64 PCM).
  * @param {string} prompt - text to speak
@@ -843,12 +1117,12 @@ return await generateAudio({
   apiKey,
   request,
 });`,
-        },
-    ],
-    text: [
-        {
-            label: i18n.t("modelPlugin.templates.openai"),
-            script: `/**
+            },
+        ],
+        text: [
+            {
+                label: i18n.t("modelPlugin.templates.openai"),
+                script: `/**
  * OpenAI text: POST /v1/responses.
  * @param {{role: string, content: string}[]} messages - includes the system message when present
  * @param {string} model
@@ -902,10 +1176,10 @@ return await generateText({
   request,
   onDelta,
 });`,
-        },
-        {
-            label: i18n.t("modelPlugin.templates.gemini"),
-            script: `/**
+            },
+            {
+                label: i18n.t("modelPlugin.templates.gemini"),
+                script: `/**
  * Gemini text: POST models/{model}:generateContent.
  * System messages are skipped in contents; systemPrompt goes to systemInstruction.
  * @param {{role: string, content: string}[]} messages
@@ -968,8 +1242,8 @@ return await generateText({
   request,
   onDelta,
 });`,
-        },
-    ],
+            },
+        ],
     };
 }
 

@@ -8,7 +8,7 @@ import { useMcpStore } from "@/stores/use-mcp-store";
 
 const OMP_CONFIG_SNIPPET = `{
   "mcpServers": {
-    "infinite-canvas": {
+    "awesome-canvas": {
       "command": "node",
       "args": [
         "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js",
@@ -19,7 +19,7 @@ const OMP_CONFIG_SNIPPET = `{
   }
 }`;
 
-const CLAUDE_CODE_SNIPPET = `claude mcp add --scope user --transport stdio infinite-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core`;
+const CLAUDE_CODE_SNIPPET = `claude mcp add --scope user --transport stdio awesome-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core`;
 
 const GATEWAY_START_SNIPPET = `cd canvas-mcp && npm start`;
 
@@ -197,7 +197,7 @@ export default function McpDocsPage() {
                             </div>
                             <div>
                                 <h1 className="text-2xl font-semibold tracking-tight">{isZh ? "MCP 配置文档" : "MCP Documentation"}</h1>
-                                <p className="text-sm text-stone-500 dark:text-stone-400">{isZh ? "Model Context Protocol · 智能体驱动的无限画布控制协议" : "Model Context Protocol · Agent-driven infinite canvas control"}</p>
+                                <p className="text-sm text-stone-500 dark:text-stone-400">{isZh ? "Model Context Protocol · 智能体驱动的极限画布控制协议" : "Model Context Protocol · Agent-driven awesome canvas control"}</p>
                             </div>
                         </div>
                     </div>
@@ -222,14 +222,21 @@ export default function McpDocsPage() {
                         <div className="mb-3 flex items-center justify-between">
                             <div className="flex items-center gap-2 font-medium text-stone-900 dark:text-stone-100">
                                 <span className="flex size-5 items-center justify-center rounded-full bg-amber-500/15 text-xs font-bold text-amber-600 dark:text-amber-400">1</span>
-                                <span>{isZh ? "终端 A：启动本地 MCP 服务" : "Terminal A: Start MCP Gateway"}</span>
+                                <span>{isZh ? "终端 A：本地 MCP 服务" : "Terminal A: Local MCP Gateway"}</span>
+                                {isOnline && <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-normal text-emerald-600 dark:text-emerald-400">{isZh ? "已自动就绪" : "Auto-Ready"}</span>}
                             </div>
                             <Button size="small" type="text" icon={copiedKey === "start" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />} onClick={() => handleCopy("start", GATEWAY_START_SNIPPET)}>
                                 {isZh ? "复制" : "Copy"}
                             </Button>
                         </div>
                         <p className="mb-3 text-xs text-stone-500 dark:text-stone-400">
-                            {isZh ? "在项目根目录下启动常驻后台网关进程，默认监听 17371 端口，浏览器自动握手全双工长连接：" : "Start daemon server listening on port 17371 with WebSocket bridge support:"}
+                            {isOnline
+                                ? isZh
+                                    ? "开发态已由 Vite 守护进程随前端自动拉起（监听 17371 端口），无需手动执行终端 A。在独立或生产环境中可通过下方命令启动："
+                                    : "Auto-started by Vite dev supervisor on port 17371. In standalone environments, start manually via:"
+                                : isZh
+                                  ? "在项目根目录下启动常驻后台网关进程，默认监听 17371 端口，浏览器自动握手全双工长连接："
+                                  : "Start daemon server listening on port 17371 with WebSocket bridge support:"}
                         </p>
                         <pre className="overflow-x-auto rounded bg-stone-900 p-3 font-mono text-xs text-stone-200">
                             <code>{GATEWAY_START_SNIPPET}</code>

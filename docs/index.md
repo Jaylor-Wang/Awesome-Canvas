@@ -1,4 +1,4 @@
-# Infinite Canvas Documentation Index
+# Awesome Canvas Documentation Index
 
 ## Overview
 
