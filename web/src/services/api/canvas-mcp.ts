@@ -1,11 +1,22 @@
 import i18n from "@/i18n";
 import type { CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
 
-type McpConfigResponse = { ok?: boolean; protocolVersion?: number; url?: string; token?: string; hasToken?: boolean };
+type McpConfigResponse = {
+    ok?: boolean;
+    protocolVersion?: number;
+    url?: string;
+    token?: string;
+    hasToken?: boolean;
+    mode?: "core" | "all";
+    timeoutSeconds?: number;
+};
 const AGENT_MESSAGE_ASSET_PATTERN = /^agent-asset:([a-f0-9]{64})\/([a-f0-9]{64}\.(?:gif|jpe?g|png|webp))$/;
 
 export class McpApiError<T = unknown> extends Error {
-    constructor(readonly status: number, readonly response: T & { code?: string; error?: string; msg?: string }) {
+    constructor(
+        readonly status: number,
+        readonly response: T & { code?: string; error?: string; msg?: string },
+    ) {
         super(response.error || response.msg || i18n.t("common.requestFailed", "Request failed"));
         this.name = "McpApiError";
     }
@@ -28,7 +39,7 @@ let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 /** 建立前端到本地 Canvas MCP Server 的全双工 WebSocket 长连接。 */
 export function connectCanvasBridge(endpoint: string, token: string, clientId: string, callbacks?: CanvasBridgeCallbacks | BridgeToolCallHandler) {
     disconnectCanvasBridge();
-    activeCallbacks = typeof callbacks === "function" ? { onToolCall: callbacks } : (callbacks || null);
+    activeCallbacks = typeof callbacks === "function" ? { onToolCall: callbacks } : callbacks || null;
     try {
         const wsUrl = `${endpoint.replace(/^http/i, "ws")}/canvas-bridge?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`;
         const ws = new WebSocket(wsUrl);
@@ -39,7 +50,9 @@ export function connectCanvasBridge(endpoint: string, token: string, clientId: s
             if (heartbeatTimer) clearInterval(heartbeatTimer);
             heartbeatTimer = setInterval(() => {
                 if (activeBridgeSocket?.readyState === WebSocket.OPEN) {
-                    try { activeBridgeSocket.send(JSON.stringify({ action: "ping" })); } catch {}
+                    try {
+                        activeBridgeSocket.send(JSON.stringify({ action: "ping" }));
+                    } catch {}
                 }
             }, 15000);
         };
@@ -65,7 +78,10 @@ export function connectCanvasBridge(endpoint: string, token: string, clientId: s
         ws.onclose = () => {
             if (activeBridgeSocket === ws) {
                 activeBridgeSocket = null;
-                if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+                if (heartbeatTimer) {
+                    clearInterval(heartbeatTimer);
+                    heartbeatTimer = null;
+                }
                 activeCallbacks?.onDisconnected?.();
             }
         };
@@ -73,7 +89,10 @@ export function connectCanvasBridge(endpoint: string, token: string, clientId: s
         ws.onerror = () => {
             if (activeBridgeSocket === ws) {
                 activeBridgeSocket = null;
-                if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+                if (heartbeatTimer) {
+                    clearInterval(heartbeatTimer);
+                    heartbeatTimer = null;
+                }
                 activeCallbacks?.onDisconnected?.();
             }
         };
@@ -90,7 +109,9 @@ export function disconnectCanvasBridge() {
         heartbeatTimer = null;
     }
     if (activeBridgeSocket) {
-        try { activeBridgeSocket.close(); } catch {}
+        try {
+            activeBridgeSocket.close();
+        } catch {}
         activeBridgeSocket = null;
     }
     activeCallbacks = null;
