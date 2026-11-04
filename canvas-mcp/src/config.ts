@@ -4,8 +4,10 @@ import os from "node:os";
 import path from "node:path";
 
 export const DEFAULT_PORT = 17371;
-export const CONFIG_DIR = path.join(os.homedir(), ".infinite-canvas");
+export const CONFIG_DIR = path.join(os.homedir(), ".awesome-canvas");
 export const CONFIG_FILE = path.join(CONFIG_DIR, "canvas-agent.json");
+export const LEGACY_CONFIG_DIR = path.join(os.homedir(), ".infinite-canvas");
+export const LEGACY_CONFIG_FILE = path.join(LEGACY_CONFIG_DIR, "canvas-agent.json");
 export const VERSION = readPackageVersion();
 export const AGENT_PROMPT = fs.readFileSync(new URL("../agent-instructions.md", import.meta.url), "utf8");
 const initializedWorkspaces = new Set<string>();
@@ -13,10 +15,18 @@ const initializedWorkspaces = new Set<string>();
 export type SiteWorkspaceConfig = { workspacePath: string };
 export type CanvasAgentConfig = { url: string; token: string; origins?: string[]; workspace?: SiteWorkspaceConfig };
 
-/** 读取本地 Canvas Agent 配置，不存在时生成默认配置。 */
+/** 读取本地 Canvas Agent 配置，优先使用 .awesome-canvas，兼顾平滑迁移旧配置。 */
 export function loadConfig(create = false): CanvasAgentConfig {
     try {
-        return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as CanvasAgentConfig;
+        if (fs.existsSync(CONFIG_FILE)) {
+            return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as CanvasAgentConfig;
+        }
+        if (fs.existsSync(LEGACY_CONFIG_FILE)) {
+            const legacy = JSON.parse(fs.readFileSync(LEGACY_CONFIG_FILE, "utf8")) as CanvasAgentConfig;
+            saveConfig(legacy);
+            return legacy;
+        }
+        throw new Error("No config file found");
     } catch {
         const config = { url: `http://127.0.0.1:${Number(process.env.PORT) || DEFAULT_PORT}`, token: crypto.randomBytes(18).toString("hex") };
         if (create) saveConfig(config);
