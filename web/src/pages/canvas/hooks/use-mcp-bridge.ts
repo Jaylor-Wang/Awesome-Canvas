@@ -226,6 +226,9 @@ export function useMcpBridge(params: McpBridgeParams) {
         [applyAgentOps, navigate],
     );
 
+    const handleToolCallRef = useRef(handleToolCall);
+    handleToolCallRef.current = handleToolCall;
+
     // 与本地 MCP 网关维持 WebSocket 连接
     useEffect(() => {
         let disposed = false;
@@ -288,7 +291,7 @@ export function useMcpBridge(params: McpBridgeParams) {
                 },
                 onToolCall: (call) => {
                     if (disposed) return;
-                    void handleToolCall(call);
+                    void handleToolCallRef.current(call);
                 },
             });
         };
@@ -304,7 +307,7 @@ export function useMcpBridge(params: McpBridgeParams) {
             disconnectCanvasBridge();
             setMcpState({ connected: false, clientCount: 0 });
         };
-    }, [handleToolCall, setMcpState]);
+    }, [setMcpState]);
 
     // 画布快照变动时防抖上报到 MCP 网关
     useEffect(() => {

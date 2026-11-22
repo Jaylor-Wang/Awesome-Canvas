@@ -118,7 +118,6 @@ export class ToolDispatcher {
                     reject(new Error(`[TIMEOUT] 工具调用超时 (${timeoutSeconds}s)：${name}，浏览器未能及时响应。`));
                 }
             }, timeoutMs);
-            timer.unref?.();
             this.timers.set(requestId, timer);
         });
     }
