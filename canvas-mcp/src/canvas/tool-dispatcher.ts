@@ -24,10 +24,23 @@ export type ToolErrorHandler = (requestId: string, clientId: string, error: stri
  * - [INVALID_INPUT]: Zod 参数校验失败
  * - [APPLY_FAILED]: 前端执行失败
  */
+export const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
+
 export class ToolDispatcher {
     private pending = new Map<string, ToolCallRequest>();
+    private timers = new Map<string, ReturnType<typeof setTimeout>>();
     private resultHandlers: ToolResultHandler[] = [];
     private errorHandlers: ToolErrorHandler[] = [];
+
+    constructor(private getTimeoutMs: () => number = () => DEFAULT_TOOL_TIMEOUT_MS) {}
+
+    private clearTimer(requestId: string) {
+        const timer = this.timers.get(requestId);
+        if (timer) {
+            clearTimeout(timer);
+            this.timers.delete(requestId);
+        }
+    }
 
     /** 注册工具调用成功回调 */
     onResult(handler: ToolResultHandler) {
@@ -94,13 +107,19 @@ export class ToolDispatcher {
                 return;
             }
 
-            // 超时处理（保持 120000ms 严格不变）
-            setTimeout(() => {
+            // 动态读取网关配置的超时时间，并在完成/断开时及时清理定时器
+            const rawTimeoutMs = this.getTimeoutMs();
+            const timeoutMs = Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0 ? rawTimeoutMs : DEFAULT_TOOL_TIMEOUT_MS;
+            const timeoutSeconds = Math.round(timeoutMs / 1000);
+            const timer = setTimeout(() => {
+                this.timers.delete(requestId);
                 if (this.pending.has(requestId)) {
                     this.pending.delete(requestId);
-                    reject(new Error(`[TIMEOUT] 工具调用超时 (120s)：${name}，浏览器未能及时响应。`));
+                    reject(new Error(`[TIMEOUT] 工具调用超时 (${timeoutSeconds}s)：${name}，浏览器未能及时响应。`));
                 }
-            }, 120000);
+            }, timeoutMs);
+            timer.unref?.();
+            this.timers.set(requestId, timer);
         });
     }
 
@@ -112,6 +131,7 @@ export class ToolDispatcher {
         const request = this.pending.get(requestId);
         if (!request || request.clientId !== clientId) return false;
 
+        this.clearTimer(requestId);
         this.pending.delete(requestId);
 
         logger.debug("Tool result received", { 
@@ -147,6 +167,7 @@ export class ToolDispatcher {
             }
         }
         for (const id of cleared) {
+            this.clearTimer(id);
             this.pending.delete(id);
         }
         if (cleared.length > 0) {

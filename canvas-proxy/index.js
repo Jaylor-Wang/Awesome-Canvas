@@ -1,34 +1,179 @@
 #!/usr/bin/env node
+import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import { createServer } from "node:http";
+import net from "node:net";
 import { createRequire } from "node:module";
 import { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
 
 const pkg = createRequire(import.meta.url)("./package.json");
 
-const CORS_HEADERS = {
-    "access-control-allow-origin": "*",
-    "access-control-allow-methods": "*",
-    "access-control-allow-headers": "*",
-    "access-control-expose-headers": "*",
-    "access-control-max-age": "86400",
-};
+export const DEFAULT_ALLOWED_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"];
+export const DEFAULT_MAX_BODY_BYTES = 50 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
 
 /** Headers that describe the hop to this proxy rather than the upstream request. */
-const SKIP_REQUEST_HEADERS = new Set(["host", "connection", "content-length", "accept-encoding", "origin", "referer", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site"]);
+const SKIP_REQUEST_HEADERS = new Set([
+    "host",
+    "connection",
+    "content-length",
+    "accept-encoding",
+    "origin",
+    "referer",
+    "sec-fetch-dest",
+    "sec-fetch-mode",
+    "sec-fetch-site",
+    "x-canvas-proxy-token",
+]);
 /** fetch() already decoded and re-framed the body, so the upstream framing headers no longer apply. */
 const SKIP_RESPONSE_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"]);
+
+class ProxyHttpError extends Error {
+    constructor(status, message) {
+        super(message);
+        this.status = status;
+    }
+}
 
 function readArg(args, name, fallback) {
     const index = args.indexOf(`--${name}`);
     return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
 }
 
-function readBody(req) {
+function readRepeatedArgs(args, name) {
+    const values = [];
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === `--${name}` && args[i + 1]) {
+            values.push(args[i + 1]);
+            i += 1;
+        }
+    }
+    return values;
+}
+
+function safeTokenEquals(candidate, expected) {
+    if (!candidate || !expected) return false;
+    const a = Buffer.from(candidate);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+}
+
+function corsHeadersFor(origin, allowAllOrigins) {
+    const headers = {
+        "access-control-allow-methods": "*",
+        "access-control-allow-headers": "*",
+        "access-control-expose-headers": "*",
+        "access-control-max-age": "86400",
+    };
+    if (allowAllOrigins) {
+        headers["access-control-allow-origin"] = origin || "*";
+        if (origin) headers.vary = "Origin";
+    } else if (origin) {
+        headers["access-control-allow-origin"] = origin;
+        headers.vary = "Origin";
+    }
+    return headers;
+}
+
+function isPrivateIpv4(ip) {
+    const parts = ip.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+}
+
+function isPrivateIp(address) {
+    const clean = address.toLowerCase().replace(/^\[|\]$/g, "");
+    const ipType = net.isIP(clean);
+    if (ipType === 4) return isPrivateIpv4(clean);
+    if (ipType === 6) {
+        if (clean === "::" || clean === "::1") return true;
+        if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
+        if (/^fe[89ab]/.test(clean)) return true;
+        if (clean.startsWith("ff")) return true;
+        const mappedMatch = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(clean);
+        if (mappedMatch) return isPrivateIpv4(mappedMatch[1]);
+        const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(clean);
+        if (mappedHex) {
+            const hi = Number.parseInt(mappedHex[1], 16);
+            const lo = Number.parseInt(mappedHex[2], 16);
+            return isPrivateIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+        }
+        return false;
+    }
+    return true;
+}
+
+export async function assertSafeTarget(targetUrl, { allowPrivate = false, lookup = dns.lookup } = {}) {
+    let parsed;
+    try {
+        parsed = new URL(targetUrl);
+    } catch {
+        throw new ProxyHttpError(400, "invalid target url");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new ProxyHttpError(400, "only http and https targets are allowed");
+    }
+    if (allowPrivate) return parsed.toString();
+
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")) {
+        throw new ProxyHttpError(403, "loopback and private network targets are blocked");
+    }
+    if (net.isIP(hostname)) {
+        if (isPrivateIp(hostname)) {
+            throw new ProxyHttpError(403, "loopback and private network targets are blocked");
+        }
+        return parsed.toString();
+    }
+
+    let records;
+    try {
+        records = await lookup(hostname, { all: true });
+    } catch {
+        throw new ProxyHttpError(502, `failed to resolve host: ${hostname}`);
+    }
+    if (!Array.isArray(records) || records.length === 0) {
+        throw new ProxyHttpError(502, `failed to resolve host: ${hostname}`);
+    }
+    for (const record of records) {
+        if (isPrivateIp(record.address)) {
+            throw new ProxyHttpError(403, "loopback and private network targets are blocked");
+        }
+    }
+    return parsed.toString();
+}
+
+function readBody(req, maxBodyBytes) {
     return new Promise((resolve, reject) => {
         const chunks = [];
-        req.on("data", (chunk) => chunks.push(chunk));
-        req.on("end", () => resolve(Buffer.concat(chunks)));
-        req.on("error", reject);
+        let total = 0;
+        let rejected = false;
+        req.on("data", (chunk) => {
+            if (rejected) return;
+            total += chunk.length;
+            if (total > maxBodyBytes) {
+                rejected = true;
+                reject(new ProxyHttpError(413, `request body exceeds limit (${maxBodyBytes} bytes)`));
+                req.resume();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on("end", () => {
+            if (!rejected) resolve(Buffer.concat(chunks));
+        });
+        req.on("error", (err) => {
+            if (!rejected) reject(err);
+        });
     });
 }
 
@@ -55,8 +200,8 @@ function requestHeaders(req) {
     return headers;
 }
 
-function responseHeaders(upstream) {
-    const headers = { ...CORS_HEADERS };
+function responseHeaders(upstream, corsHeaders) {
+    const headers = { ...corsHeaders };
     upstream.headers.forEach((value, key) => {
         if (SKIP_RESPONSE_HEADERS.has(key) || key.startsWith("access-control-")) return;
         headers[key] = value;
@@ -64,8 +209,8 @@ function responseHeaders(upstream) {
     return headers;
 }
 
-function sendJson(res, status, payload) {
-    res.writeHead(status, { ...CORS_HEADERS, "content-type": "application/json; charset=utf-8" });
+function sendJson(res, status, payload, corsHeaders = {}) {
+    res.writeHead(status, { ...corsHeaders, "content-type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(payload));
 }
 
@@ -73,60 +218,149 @@ function logForward(method, target, outcome, startedAt) {
     console.log(`${new Date().toLocaleTimeString()} ${method} ${target} -> ${outcome} ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 }
 
-async function forward(req, res, target) {
-    const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req);
-    const upstream = await fetch(target, { method: req.method, headers: requestHeaders(req), body, redirect: "follow" });
+async function fetchWithSafeRedirects(initialUrl, init, safetyOptions) {
+    let currentUrl = await assertSafeTarget(initialUrl, safetyOptions);
+    let currentMethod = init.method;
+    let currentBody = init.body;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const response = await fetch(currentUrl, {
+            method: currentMethod,
+            headers: init.headers,
+            body: currentBody,
+            redirect: "manual",
+        });
+        if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get("location");
+            if (!location) return response;
+            if (hop === MAX_REDIRECTS) {
+                throw new ProxyHttpError(502, "too many redirects");
+            }
+            const nextUrl = new URL(location, currentUrl).toString();
+            currentUrl = await assertSafeTarget(nextUrl, safetyOptions);
+            if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === "POST")) {
+                currentMethod = "GET";
+                currentBody = undefined;
+            }
+            continue;
+        }
+        return response;
+    }
+    throw new ProxyHttpError(502, "too many redirects");
+}
+
+async function forward(req, res, target, corsHeaders, options) {
+    const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req, options.maxBodyBytes);
+    const upstream = await fetchWithSafeRedirects(
+        target,
+        { method: req.method, headers: requestHeaders(req), body },
+        { allowPrivate: options.allowPrivate, lookup: options.lookup },
+    );
     // Logged as soon as the status line arrives, so a long SSE stream still shows up immediately.
-    res.writeHead(upstream.status, responseHeaders(upstream));
+    res.writeHead(upstream.status, responseHeaders(upstream, corsHeaders));
     if (!upstream.body) {
         res.end();
         return upstream.status;
     }
     // Streamed so that SSE responses (text generation) reach the browser chunk by chunk.
     const stream = Readable.fromWeb(upstream.body);
+    stream.on("error", () => {
+        if (!res.destroyed) res.destroy();
+    });
     res.on("close", () => stream.destroy());
     stream.pipe(res);
     return upstream.status;
 }
 
-export function createProxyServer() {
+export function createProxyServer(options = {}) {
+    const allowedOrigins = new Set(options.allowedOrigins || DEFAULT_ALLOWED_ORIGINS);
+    const allowAllOrigins = Boolean(options.allowAllOrigins);
+    const allowPrivate = Boolean(options.allowPrivate);
+    const token = options.token || "";
+    const maxBodyBytes = Number.isFinite(options.maxBodyBytes) && options.maxBodyBytes > 0 ? options.maxBodyBytes : DEFAULT_MAX_BODY_BYTES;
+    const lookup = options.lookup || dns.lookup;
+    const quiet = Boolean(options.quiet);
+
     return createServer((req, res) => {
+        const origin = req.headers.origin;
+        if (origin && !allowAllOrigins && !allowedOrigins.has(origin)) {
+            sendJson(res, 403, { error: "origin not allowed" });
+            return;
+        }
+        const corsHeaders = corsHeadersFor(origin, allowAllOrigins);
+
         if (req.method === "OPTIONS") {
-            res.writeHead(204, CORS_HEADERS);
+            res.writeHead(204, corsHeaders);
             res.end();
             return;
         }
+
+        if (token) {
+            const provided = String(req.headers["x-canvas-proxy-token"] || "");
+            if (!safeTokenEquals(provided, token)) {
+                sendJson(res, 401, { error: "invalid proxy token" }, corsHeaders);
+                return;
+            }
+        }
+
         const target = readTarget(req.url || "/");
         if (!target) {
-            sendJson(res, 200, { app: "infinite-canvas", proxy: pkg.name, version: pkg.version, usage: "/<full-target-url>" });
+            sendJson(res, 200, { app: "awesome-canvas", proxy: pkg.name, version: pkg.version, usage: "/<full-target-url>" }, corsHeaders);
             return;
         }
+
         const startedAt = Date.now();
         const method = req.method || "GET";
-        forward(req, res, target)
-            .then((status) => logForward(method, target, status, startedAt))
+        forward(req, res, target, corsHeaders, { allowPrivate, maxBodyBytes, lookup })
+            .then((status) => {
+                if (!quiet) logForward(method, target, status, startedAt);
+            })
             .catch((error) => {
+                const status = error instanceof ProxyHttpError ? error.status : 502;
                 const reason = error instanceof Error ? error.message : String(error);
-                logForward(method, target, `failed (${reason})`, startedAt);
+                if (!quiet) logForward(method, target, `failed (${reason})`, startedAt);
                 if (res.headersSent) {
                     res.destroy();
                     return;
                 }
-                sendJson(res, 502, { error: reason });
+                sendJson(res, status, { error: reason }, corsHeaders);
             });
     });
 }
 
-const args = process.argv.slice(2);
-if (args.includes("--help") || args.includes("-h")) {
-    console.log(`${pkg.name} v${pkg.version}\n\nUsage: npx ${pkg.name}@latest [--port 23210] [--host 127.0.0.1]\n\nForwards http://<host>:<port>/<full-target-url> to <full-target-url> with permissive CORS headers.`);
-    process.exit(0);
+function isMainModule() {
+    if (!process.argv[1]) return false;
+    try {
+        return import.meta.url === pathToFileURL(process.argv[1]).href;
+    } catch {
+        return false;
+    }
 }
 
-const port = Number(readArg(args, "port", process.env.PORT || 23210));
-const host = readArg(args, "host", process.env.HOST || "127.0.0.1");
+if (isMainModule()) {
+    const args = process.argv.slice(2);
+    if (args.includes("--help") || args.includes("-h")) {
+        console.log(
+            `${pkg.name} v${pkg.version}\n\nUsage: npx ${pkg.name}@latest [--port 23210] [--host 127.0.0.1] [--allow-origin <origin>] [--token <secret>] [--max-body-mb 50] [--allow-private] [--allow-all-origins]\n\nForwards http://<host>:<port>/<full-target-url> to <full-target-url> with restricted CORS & SSRF protection.`,
+        );
+        process.exit(0);
+    }
 
-createProxyServer().listen(port, host, () => {
-    console.log(`${pkg.name} v${pkg.version} listening on http://${host}:${port}`);
-    console.log(`Fill this address into Awesome Canvas → 配置 → 本地代理: http://${host}:${port}`);
-});
+    const port = Number(readArg(args, "port", process.env.PORT || 23210));
+    const host = readArg(args, "host", process.env.HOST || "127.0.0.1");
+    const envOrigins = (process.env.CANVAS_PROXY_ALLOWED_ORIGINS || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    const cliOrigins = readRepeatedArgs(args, "allow-origin");
+    const allowedOrigins = [...DEFAULT_ALLOWED_ORIGINS, ...envOrigins, ...cliOrigins];
+    const allowAllOrigins = args.includes("--allow-all-origins");
+    const allowPrivate = args.includes("--allow-private");
+    const token = readArg(args, "token", process.env.CANVAS_PROXY_TOKEN || "");
+    const maxBodyMb = Number(readArg(args, "max-body-mb", ""));
+    const maxBodyBytes = Number.isFinite(maxBodyMb) && maxBodyMb > 0 ? Math.floor(maxBodyMb * 1024 * 1024) : Number(process.env.CANVAS_PROXY_MAX_BODY_BYTES) || DEFAULT_MAX_BODY_BYTES;
+
+    createProxyServer({ allowedOrigins, allowAllOrigins, allowPrivate, token, maxBodyBytes }).listen(port, host, () => {
+        console.log(`${pkg.name} v${pkg.version} listening on http://${host}:${port}`);
+        console.log(`Fill this address into Awesome Canvas → 配置 → 本地代理: http://${host}:${port}`);
+    });
+}

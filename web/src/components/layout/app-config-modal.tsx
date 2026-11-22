@@ -59,7 +59,7 @@ function createWebdavDomainProgress(): Record<AppSyncDomainKey, WebdavDomainProg
 }
 
 export function AppConfigPanel({ showDoneButton = false, initialTab = "channels" }: { showDoneButton?: boolean; initialTab?: ConfigTabKey }) {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const { i18n, t } = useTranslation();
     const configInputRef = useRef<HTMLInputElement>(null);
     const [activeTab, setActiveTab] = useState<ConfigTabKey>(initialTab);
@@ -94,8 +94,22 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
 
     const loadConfigFile = async (file: File) => {
         try {
-            await importAppConfig(file);
-            message.success(t("config.imported"));
+            const imported = await importAppConfig(file, {
+                confirmScripts: (scriptModels) =>
+                    new Promise<boolean>((resolve) => {
+                        modal.confirm({
+                            title: t("config.scriptImportTitle"),
+                            content: t("config.scriptImportContent", { count: scriptModels.length, models: scriptModels.slice(0, 5).join("、") }),
+                            okText: t("config.scriptImportConfirm"),
+                            okButtonProps: { danger: true },
+                            onOk: () => resolve(true),
+                            onCancel: () => resolve(false),
+                        });
+                    }),
+            });
+            if (imported) {
+                message.success(t("config.imported"));
+            }
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("config.importFailed"));
         } finally {

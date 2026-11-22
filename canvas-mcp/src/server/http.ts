@@ -3,20 +3,19 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { WebSocketServer } from "ws";
 
 import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
-import { DEFAULT_PORT, ensureSiteWorkspace, loadConfig, saveConfig, type CanvasAgentConfig } from "../config.js";
+import { DEFAULT_PORT, ensureSiteWorkspace, isAllowedOrigin, loadConfig, saveConfig, type CanvasAgentConfig } from "../config.js";
 import { logger } from "../utils/logger.js";
 import { checkVersions } from "../version-check.js";
 
-/** 启动仅监听本机的 Canvas MCP HTTP 服务与 WebSocket 网关。 */
-export function startHttpServer() {
-    const config = loadConfig(true);
-    const port = Number(process.env.PORT) || Number(new URL(config.url).port) || DEFAULT_PORT;
-    config.url = `http://127.0.0.1:${port}`;
-    saveConfig(config);
+export type HttpAppOptions = {
+    readConfig?: () => CanvasAgentConfig;
+    persistConfig?: (config: CanvasAgentConfig) => void;
+};
 
-    ensureSiteWorkspace(config);
-    const session = new CanvasSession();
-
+/** 构建 Canvas MCP HTTP 应用实例，便于服务启动与单测复用。 */
+export function createHttpApp(config: CanvasAgentConfig, session: CanvasSession, options?: HttpAppOptions) {
+    const readConfig = options?.readConfig || (() => loadConfig(false));
+    const persistConfig = options?.persistConfig || saveConfig;
     const app = express();
     app.disable("x-powered-by");
     app.use(express.json({ limit: "30mb" }));
@@ -33,24 +32,23 @@ export function startHttpServer() {
     });
 
     app.use((req, res, next) => {
-        const url = requestUrl(req, config);
-        if (!setCors(req, res, url, config)) return void res.status(403).json({ ok: false, error: "origin not allowed" });
-        if (req.method === "OPTIONS") return void res.json({});
+        if (!setCors(req, res, config)) return void res.status(403).json({ ok: false, error: "origin not allowed" });
+        if (req.method === "OPTIONS") return void res.status(204).end();
         next();
     });
 
-    // 基础探活与配置
+    // 基础探活与配置（严格受 Origin 白名单保护，仅本地允许来源或非浏览器客户端可读取）
     app.get("/health", (_req, res) => res.json(session.health()));
     app.get("/config", (_req, res) => {
-        const latest = loadConfig(false);
+        const latest = readConfig();
         res.json({
             ok: true,
             protocolVersion: AGENT_PROTOCOL_VERSION,
             url: config.url,
             hasToken: true,
             token: config.token,
-            mode: latest.mode || "core",
-            timeoutSeconds: latest.timeoutSeconds || 60,
+            mode: latest.mode || config.mode || "core",
+            timeoutSeconds: latest.timeoutSeconds || config.timeoutSeconds || 60,
         });
     });
 
@@ -62,13 +60,13 @@ export function startHttpServer() {
 
     // 网关与智能体当前配置
     app.get("/api/config", (_req, res) => {
-        const latest = loadConfig(false);
+        const latest = readConfig();
         res.json({
             ok: true,
             url: config.url,
             token: config.token,
-            mode: latest.mode || "core",
-            timeoutSeconds: latest.timeoutSeconds || 60,
+            mode: latest.mode || config.mode || "core",
+            timeoutSeconds: latest.timeoutSeconds || config.timeoutSeconds || 60,
             workspacePath: latest.workspace?.workspacePath || "",
         });
     });
@@ -76,7 +74,7 @@ export function startHttpServer() {
     // 更新网关智能体参数（模式与超时）
     app.post("/api/config", (req, res) => {
         const { mode, timeoutSeconds } = req.body || {};
-        const latest = loadConfig(false);
+        const latest = readConfig();
         let updated = false;
 
         if (mode === "core" || mode === "all") {
@@ -93,13 +91,13 @@ export function startHttpServer() {
         }
 
         if (updated) {
-            saveConfig(latest);
+            persistConfig(latest);
         }
 
         res.json({
             ok: true,
-            mode: latest.mode || "core",
-            timeoutSeconds: latest.timeoutSeconds || 60,
+            mode: latest.mode || config.mode || "core",
+            timeoutSeconds: latest.timeoutSeconds || config.timeoutSeconds || 60,
         });
     });
 
@@ -153,6 +151,22 @@ export function startHttpServer() {
         res.status(500).json({ ok: false, error: message });
     });
 
+    return app;
+}
+
+/** 启动仅监听本机的 Canvas MCP HTTP 服务与 WebSocket 网关。 */
+export function startHttpServer() {
+    const config = loadConfig(true);
+    const port = Number(process.env.PORT) || Number(new URL(config.url).port) || DEFAULT_PORT;
+    config.url = `http://127.0.0.1:${port}`;
+    saveConfig(config);
+
+    ensureSiteWorkspace(config);
+    const session = new CanvasSession({
+        getToolTimeoutMs: () => (config.timeoutSeconds || 60) * 1000,
+    });
+    const app = createHttpApp(config, session);
+
     const httpServer = app.listen(port, "127.0.0.1", () => {
         checkVersions();
         console.log(`Canvas MCP Gateway: ${config.url} (WebSocket: ws://127.0.0.1:${port}/canvas-bridge)`);
@@ -161,18 +175,24 @@ export function startHttpServer() {
         console.log(`node dist/index.js mcp --core`);
     });
 
-    // 全双工 WebSocket 网关 (/canvas-bridge)
+    // 全双工 WebSocket 网关 (/canvas-bridge)，严格校验 Origin 与 Token
     const wss = new WebSocketServer({ server: httpServer, path: "/canvas-bridge" });
     wss.on("connection", (ws, req) => {
+        if (!isAllowedOrigin(req.headers.origin, config)) {
+            ws.close(4403, "origin not allowed");
+            return;
+        }
         const url = new URL(req.url || "/", config.url);
         const token = url.searchParams.get("token") || String(req.headers["x-canvas-agent-token"] || "");
-        if (token !== config.token) {
+        if (!safeTokenEquals(token, config.token)) {
             ws.close(4401, "invalid token");
             return;
         }
         const clientId = url.searchParams.get("clientId") || crypto.randomUUID();
         session.registerWsClient(clientId, ws);
     });
+
+    return { app, httpServer, wss, session, config };
 }
 
 function route(handler: (req: Request, res: Response) => Promise<unknown>) {
@@ -183,23 +203,31 @@ function requestUrl(req: Request, config: CanvasAgentConfig) {
     return new URL(req.originalUrl || req.url || "/", config.url);
 }
 
-function setCors(req: Request, res: Response, url: URL, config: CanvasAgentConfig) {
+function setCors(req: Request, res: Response, config: CanvasAgentConfig) {
     const origin = req.headers.origin;
-    res.setHeader("Access-Control-Allow-Origin", origin || "*");
+    if (!origin) return true;
+    if (!isAllowedOrigin(origin, config)) return false;
+    res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-agent-token");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
     res.setHeader("Access-Control-Allow-Private-Network", "true");
-    if (!origin || req.method === "OPTIONS" || url.pathname === "/health" || url.pathname === "/config") return true;
-    config.origins ||= [];
-    if (validToken(req, url, config.token) && !config.origins.includes(origin)) {
-        config.origins.push(origin);
-        saveConfig(config);
-    }
     res.setHeader("Vary", "Origin");
-    return config.origins.includes(origin);
+    return true;
+}
+
+export function safeTokenEquals(candidate: string, expected: string): boolean {
+    if (!candidate || !expected) return false;
+    const a = Buffer.from(candidate);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
 }
 
 function validToken(req: Request, url: URL, token: string) {
+    const queryToken = url.searchParams.get("token") || "";
+    if (safeTokenEquals(queryToken, token)) return true;
     const header = req.headers["x-canvas-agent-token"];
-    return url.searchParams.get("token") === token || header === token || (Array.isArray(header) && header.includes(token));
+    if (typeof header === "string") return safeTokenEquals(header, token);
+    if (Array.isArray(header)) return header.some((item) => safeTokenEquals(item, token));
+    return false;
 }

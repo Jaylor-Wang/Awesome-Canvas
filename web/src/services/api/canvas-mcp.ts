@@ -25,16 +25,24 @@ export { McpApiError as AgentApiError };
 
 export type BridgeToolCall = { requestId: string; name: string; input: Record<string, unknown> };
 export type BridgeToolCallHandler = (call: BridgeToolCall) => void;
+export type BridgeDisconnectInfo = { code?: number; reason?: string };
 
 export type CanvasBridgeCallbacks = {
     onConnected?: (info: { clientId: string; version?: number }) => void;
-    onDisconnected?: () => void;
+    onDisconnected?: (info?: BridgeDisconnectInfo) => void;
     onToolCall?: BridgeToolCallHandler;
 };
 
 let activeBridgeSocket: WebSocket | null = null;
 let activeCallbacks: CanvasBridgeCallbacks | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+function clearHeartbeat() {
+    if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+    }
+}
 
 /** 建立前端到本地 Canvas MCP Server 的全双工 WebSocket 长连接。 */
 export function connectCanvasBridge(endpoint: string, token: string, clientId: string, callbacks?: CanvasBridgeCallbacks | BridgeToolCallHandler) {
@@ -46,13 +54,14 @@ export function connectCanvasBridge(endpoint: string, token: string, clientId: s
         activeBridgeSocket = ws;
 
         ws.onopen = () => {
-            // Heartbeat every 15s
-            if (heartbeatTimer) clearInterval(heartbeatTimer);
+            clearHeartbeat();
             heartbeatTimer = setInterval(() => {
                 if (activeBridgeSocket?.readyState === WebSocket.OPEN) {
                     try {
                         activeBridgeSocket.send(JSON.stringify({ action: "ping" }));
-                    } catch {}
+                    } catch {
+                        ws.close();
+                    }
                 }
             }, 15000);
         };
@@ -72,47 +81,48 @@ export function connectCanvasBridge(endpoint: string, token: string, clientId: s
                 } else if (data.action === "tool_call" && data.requestId && data.name) {
                     activeCallbacks?.onToolCall?.({ requestId: data.requestId, name: data.name, input: data.input || {} });
                 }
-            } catch {}
+            } catch (error) {
+                if (import.meta.env.DEV) {
+                    console.warn("[canvas-mcp] Failed to parse WebSocket message", error);
+                }
+            }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
             if (activeBridgeSocket === ws) {
                 activeBridgeSocket = null;
-                if (heartbeatTimer) {
-                    clearInterval(heartbeatTimer);
-                    heartbeatTimer = null;
-                }
-                activeCallbacks?.onDisconnected?.();
+                clearHeartbeat();
+                activeCallbacks?.onDisconnected?.({ code: event.code, reason: event.reason });
             }
         };
 
         ws.onerror = () => {
             if (activeBridgeSocket === ws) {
-                activeBridgeSocket = null;
-                if (heartbeatTimer) {
-                    clearInterval(heartbeatTimer);
-                    heartbeatTimer = null;
+                if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                    ws.close();
+                } else {
+                    activeBridgeSocket = null;
+                    clearHeartbeat();
+                    activeCallbacks?.onDisconnected?.();
                 }
-                activeCallbacks?.onDisconnected?.();
             }
         };
     } catch {
         activeBridgeSocket = null;
+        clearHeartbeat();
         activeCallbacks?.onDisconnected?.();
     }
 }
 
 /** 断开 Canvas Bridge WebSocket 连接。 */
 export function disconnectCanvasBridge() {
-    if (heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-    }
+    clearHeartbeat();
     if (activeBridgeSocket) {
-        try {
-            activeBridgeSocket.close();
-        } catch {}
+        const socket = activeBridgeSocket;
         activeBridgeSocket = null;
+        if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+            socket.close();
+        }
     }
     activeCallbacks = null;
 }
@@ -155,8 +165,11 @@ export async function postState(endpoint: string, token: string, clientId: strin
 
 export async function activateAgentClient(endpoint: string, token: string, clientId: string) {
     try {
-        await fetch(`${endpoint}/canvas/activate?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`, { method: "POST" });
-    } catch {}
+        const response = await fetch(`${endpoint}/canvas/activate?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`, { method: "POST" });
+        return response.ok;
+    } catch {
+        return false;
+    }
 }
 
 export async function postToolResult(endpoint: string, token: string, clientId: string, body: { requestId: string; result?: unknown; error?: string }) {

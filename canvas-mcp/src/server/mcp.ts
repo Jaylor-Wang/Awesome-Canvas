@@ -6,19 +6,21 @@ import { AGENT_PROMPT, loadConfig, type CanvasAgentConfig, VERSION } from "../co
 
 type CanvasAgentResponse = { ok?: boolean; result?: unknown; error?: string };
 
-/** 判断当前 MCP 运行模式（精简核心模式 vs 全量工具模式）。 */
-function resolveMcpToolNames(): readonly ToolName[] {
-    const args = process.argv.slice(2);
-    const envMode = process.env.CANVAS_MCP_MODE?.toLowerCase();
-    if (args.includes("--core") || envMode === "core") return coreToolNames;
-    return toolNames;
+/** 判断当前 MCP 运行模式：CLI 参数 > 环境变量 > 本地配置文件 mode（默认 core）。 */
+export function resolveMcpToolNames(config?: Pick<CanvasAgentConfig, "mode">, argv = process.argv.slice(2), env = process.env): readonly ToolName[] {
+    if (argv.includes("--core")) return coreToolNames;
+    if (argv.includes("--all")) return toolNames;
+    const envMode = env.CANVAS_MCP_MODE?.toLowerCase();
+    if (envMode === "core") return coreToolNames;
+    if (envMode === "all") return toolNames;
+    return config?.mode === "all" ? toolNames : coreToolNames;
 }
 
 /** 启动通过标准输入输出通信的 MCP 服务。 */
 export async function startMcpServer() {
     const config = loadConfig(true);
     const server = new McpServer({ name: "canvas-agent", version: VERSION }, { instructions: AGENT_PROMPT });
-    const registeredTools = resolveMcpToolNames();
+    const registeredTools = resolveMcpToolNames(config);
     registeredTools.forEach((name) => {
         registerCanvasTool(server, config, name);
     });

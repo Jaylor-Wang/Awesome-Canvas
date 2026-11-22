@@ -23,7 +23,7 @@ export type McpBridgeParams = {
     connectionsRef: RefObject<CanvasConnection[]>;
     selectedNodeIdsRef: RefObject<Set<string>>;
     viewportRef: RefObject<ViewportTransform>;
-    historyPausedRef: RefObject<boolean>;
+    historyPausedRef?: RefObject<boolean>;
     generateNodeRef: GenerateNodeRef;
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
     setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
@@ -43,27 +43,8 @@ const DEFAULT_MCP_ENDPOINT = "http://127.0.0.1:17371";
  * 4. 外部批量写入时自动保留前置快照，提供 Undo 撤销条保护与状态回刷。
  */
 export function useMcpBridge(params: McpBridgeParams) {
-    const {
-        projectId,
-        title,
-        nodes,
-        connections,
-        selectedNodeIds,
-        viewport,
-        nodesRef,
-        connectionsRef,
-        selectedNodeIdsRef,
-        viewportRef,
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        historyPausedRef,
-        generateNodeRef,
-        setNodes,
-        setConnections,
-        setSelectedNodeIds,
-        setSelectedConnectionId,
-        setViewport,
-        setContextMenu,
-    } = params;
+    const { projectId, title, nodes, connections, selectedNodeIds, viewport, nodesRef, connectionsRef, selectedNodeIdsRef, viewportRef, generateNodeRef, setNodes, setConnections, setSelectedNodeIds, setSelectedConnectionId, setViewport, setContextMenu } =
+        params;
 
     const navigate = useNavigate();
     const setMcpCanvasContext = useMcpStore((state) => state.setCanvasContext);
@@ -98,7 +79,7 @@ export function useMcpBridge(params: McpBridgeParams) {
             const currentNodes = nodesRef.current || [];
             const currentConnections = connectionsRef.current || [];
             const currentSelected = selectedNodeIdsRef.current ? Array.from(selectedNodeIdsRef.current) : [];
-            const currentViewport = viewportRef.current || { x: 0, y: 0, zoom: 1 };
+            const currentViewport = viewportRef.current || { x: 0, y: 0, k: 1 };
 
             const before: CanvasAgentSnapshot = {
                 projectId,
@@ -250,10 +231,19 @@ export function useMcpBridge(params: McpBridgeParams) {
         let disposed = false;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
+        const scheduleRetry = (delayMs: number) => {
+            if (disposed || retryTimer) return;
+            retryTimer = setTimeout(() => {
+                retryTimer = null;
+                void attemptConnect();
+            }, delayMs);
+        };
+
         const attemptConnect = async () => {
             if (disposed) return;
             const endpoint = (typeof localStorage !== "undefined" && localStorage.getItem("canvas-agent-url")) || DEFAULT_MCP_ENDPOINT;
             let token = (typeof localStorage !== "undefined" && localStorage.getItem("canvas-agent-token")) || "";
+            const usedCachedToken = Boolean(token);
 
             // 若本地未存 token，通过 /config 自动探活并获取
             if (!token) {
@@ -268,22 +258,33 @@ export function useMcpBridge(params: McpBridgeParams) {
             if (!token) {
                 // 暂时未能连上网关，5 秒后重试探活
                 setMcpState({ connected: false, clientCount: 0 });
-                retryTimer = setTimeout(attemptConnect, 5000);
+                scheduleRetry(5000);
                 return;
             }
 
             connectionRef.current = { endpoint, token };
+            let opened = false;
 
             connectCanvasBridge(endpoint, token, clientIdRef.current, {
                 onConnected: () => {
                     if (disposed) return;
+                    opened = true;
+                    if (retryTimer) {
+                        clearTimeout(retryTimer);
+                        retryTimer = null;
+                    }
                     setMcpState({ connected: true, clientCount: 1 });
                     void postState(endpoint, token, clientIdRef.current, snapshotRef.current);
                 },
-                onDisconnected: () => {
+                onDisconnected: (info) => {
                     if (disposed) return;
                     setMcpState({ connected: false, clientCount: 0 });
-                    if (!retryTimer) retryTimer = setTimeout(attemptConnect, 4000);
+                    // Token 被网关拒绝或首次握手即断开时清理缓存，下次重连重新拉取最新 token
+                    if ((info?.code === 4401 || (!opened && usedCachedToken)) && typeof localStorage !== "undefined") {
+                        localStorage.removeItem("canvas-agent-token");
+                        connectionRef.current.token = "";
+                    }
+                    scheduleRetry(4000);
                 },
                 onToolCall: (call) => {
                     if (disposed) return;
@@ -296,7 +297,10 @@ export function useMcpBridge(params: McpBridgeParams) {
 
         return () => {
             disposed = true;
-            if (retryTimer) clearTimeout(retryTimer);
+            if (retryTimer) {
+                clearTimeout(retryTimer);
+                retryTimer = null;
+            }
             disconnectCanvasBridge();
             setMcpState({ connected: false, clientCount: 0 });
         };

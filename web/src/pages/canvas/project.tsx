@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent as ReactChangeEvent, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -33,6 +33,7 @@ import { AssetPickerModal, type InsertAssetPayload } from "@/components/canvas/a
 import { CanvasSidePanel } from "@/components/canvas/canvas-side-panel";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { useMcpBridge } from "@/pages/canvas/hooks/use-mcp-bridge";
 import { useCanvasState } from "./hooks/use-canvas-state";
 import { useCanvasHistory } from "./hooks/use-canvas-history";
@@ -64,6 +65,25 @@ const VIDEO_NODE_MAX_HEIGHT = 420;
 // Stable empty reference array prevents `... || []` from invalidating CanvasNode's React.memo on every render.
 const EMPTY_REFERENCES: CanvasResourceReference[] = [];
 const NODE_STATUS_SUCCESS = "success" as const;
+
+const CanvasSelectionBoxOverlay = memo(function CanvasSelectionBoxOverlay({ scale }: { scale: number }) {
+    const selectionBox = useCanvasUiStore((state) => state.selectionBox);
+    const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    if (!selectionBox) return null;
+    return (
+        <svg
+            className="pointer-events-none absolute z-[100] overflow-visible"
+            style={{
+                left: Math.min(selectionBox.startWorldX, selectionBox.currentWorldX),
+                top: Math.min(selectionBox.startWorldY, selectionBox.currentWorldY),
+                width: Math.abs(selectionBox.currentWorldX - selectionBox.startWorldX),
+                height: Math.abs(selectionBox.currentWorldY - selectionBox.startWorldY),
+            }}
+        >
+            <rect width="100%" height="100%" fill={theme.canvas.selectionFill} stroke={theme.canvas.selectionStroke} strokeOpacity={0.55} strokeWidth={1 / scale} strokeDasharray={`${6 / scale} ${4 / scale}`} />
+        </svg>
+    );
+});
 
 export default function CanvasPage() {
     const [mounted, setMounted] = useState(false);
@@ -119,8 +139,6 @@ function AwesomeCanvasPage() {
         connectingParams,
         connectionTargetNodeId,
         pendingConnectionCreate,
-        mouseWorld,
-        selectionBox,
         contextMenu,
         nodeCreatePosition,
         runningNodeId,
@@ -151,6 +169,7 @@ function AwesomeCanvasPage() {
         dropTargetGroupId,
         referencePickerNodeId,
     } = state;
+    const isBoxSelecting = useCanvasUiStore((uiState) => Boolean(uiState.selectionBox));
     const latestProjectDataRef = useRef({ nodes, connections, chatSessions, activeChatId, backgroundMode, showImageInfo });
     latestProjectDataRef.current = { nodes, connections, chatSessions, activeChatId, backgroundMode, showImageInfo };
 
@@ -227,9 +246,7 @@ function AwesomeCanvasPage() {
         (extra?: unknown) => {
             cleanupAssetImages({ extra, history: historyRef.current, lastHistory: lastHistoryRef.current });
         },
-        // historyRef and lastHistoryRef are stable refs, safe to omit
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [cleanupAssetImages],
+        [cleanupAssetImages, historyRef, lastHistoryRef],
     );
 
     const { generateNodeRef, handleGenerateNode, handleRetryNode, retryBatchImage, generateImageFromTextNode, generateAngleNode, maskEditImageNode, confirmStopGeneration, pollVideoNodeTask } = useCanvasGenerationOrchestrator({
@@ -296,9 +313,7 @@ function AwesomeCanvasPage() {
             projectSaveTimerRef.current = undefined;
             updateProject(projectId, latestProjectDataRef.current);
         }, 300);
-        // historyPausedRef is a stable ref, safe to omit
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeChatId, backgroundMode, chatSessions, connections, nodes, projectId, projectLoaded, showImageInfo, updateProject]);
+    }, [activeChatId, backgroundMode, chatSessions, connections, historyPausedRef, nodes, projectId, projectLoaded, showImageInfo, updateProject]);
 
     // 页面卸载或切换工程时，立即落盘未完成的待写状态
     useEffect(() => {
@@ -312,9 +327,7 @@ function AwesomeCanvasPage() {
 
     useEffect(() => {
         if (!dialogNodeId) setNodeImageSettingsOpen(false);
-        // setNodeImageSettingsOpen is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [dialogNodeId]);
+    }, [dialogNodeId, setNodeImageSettingsOpen]);
 
     useEffect(() => {
         if (!projectLoaded) return;
@@ -326,9 +339,7 @@ function AwesomeCanvasPage() {
         return () => {
             clearTimeout(viewportSaveTimerRef.current);
         };
-        // viewportRef is a stable ref, safe to omit
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectId, projectLoaded, updateProject, viewport]);
+    }, [projectId, projectLoaded, updateProject, viewport, viewportRef]);
 
     const { screenToCanvas, getCanvasCenter, resetViewport, focusNode, setZoomScale } = useCanvasCore({
         nodesRef,
@@ -348,9 +359,7 @@ function AwesomeCanvasPage() {
             if (nodeDraggingRef.current || nodeImageSettingsOpen || !selectedNodeIdsRef.current.has(nodeId)) return;
             setToolbarNodeId(nodeId);
         },
-        // selectedNodeIdsRef is a stable ref, setToolbarNodeId is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [nodeImageSettingsOpen],
+        [nodeImageSettingsOpen, selectedNodeIdsRef, setToolbarNodeId],
     );
 
     const hideNodeToolbar = useCallback(() => {}, []);
@@ -596,41 +605,38 @@ function AwesomeCanvasPage() {
         selectedConnectionId,
     });
 
-    const handleNodeResize = useCallback((nodeId: string, width: number, height: number, position?: Position) => {
-        setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, width, height, position: position || node.position } : node)));
-        // setNodes is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    const handleNodeResize = useCallback(
+        (nodeId: string, width: number, height: number, position?: Position) => {
+            setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, width, height, position: position || node.position } : node)));
+        },
+        [setNodes],
+    );
 
     const handleNodeResizeStart = useCallback(() => {
         setIsNodeResizing(true);
-        // setIsNodeResizing is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-    const handleNodeResizeEnd = useCallback(
-        () => setIsNodeResizing(false),
-        // setIsNodeResizing is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [],
+    }, [setIsNodeResizing]);
+    const handleNodeResizeEnd = useCallback(() => setIsNodeResizing(false), [setIsNodeResizing]);
+
+    const handleNodeContentChange = useCallback(
+        (nodeId: string, content: string) => {
+            setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, content, texts: node.metadata?.texts?.map((text) => (text.id === node.metadata?.primaryTextId ? { ...text, content } : text)) } } : node)));
+        },
+        [setNodes],
     );
 
-    const handleNodeContentChange = useCallback((nodeId: string, content: string) => {
-        setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, content, texts: node.metadata?.texts?.map((text) => (text.id === node.metadata?.primaryTextId ? { ...text, content } : text)) } } : node)));
-        // setNodes is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    const handleNodeTitleChange = useCallback(
+        (nodeId: string, title: string) => {
+            setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
+        },
+        [setNodes],
+    );
 
-    const handleNodeTitleChange = useCallback((nodeId: string, title: string) => {
-        setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, title } : node)));
-        // setNodes is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    const handleFontSizeChange = useCallback((nodeId: string, fontSize: number) => {
-        setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, fontSize } } : node)));
-        // setNodes is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    const handleFontSizeChange = useCallback(
+        (nodeId: string, fontSize: number) => {
+            setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, fontSize } } : node)));
+        },
+        [setNodes],
+    );
 
     const handleUploadRequest = useCallback((nodeId?: string, position?: Position) => {
         uploadTargetRef.current = { nodeId, position };
@@ -757,9 +763,7 @@ function AwesomeCanvasPage() {
             uploadTargetRef.current = null;
             event.target.value = "";
         },
-        // setNodes, setSelectedConnectionId, setSelectedNodeIds are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [createAudioFileNode, createImageFileNode, createVideoFileNode, screenToCanvas, size.height, size.width],
+        [createAudioFileNode, createImageFileNode, createVideoFileNode, screenToCanvas, setNodes, setSelectedConnectionId, setSelectedNodeIds, size.height, size.width],
     );
 
     const handleDrop = useCallback(
@@ -787,25 +791,40 @@ function AwesomeCanvasPage() {
     const startTitleEditing = useCallback(() => {
         setTitleDraft(currentProject?.title || t("canvas.projectPage.untitledCanvas"));
         setTitleEditing(true);
-        // setTitleDraft, setTitleEditing are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [currentProject?.title, t]);
+    }, [currentProject?.title, setTitleDraft, setTitleEditing, t]);
 
     const finishTitleEditing = useCallback(() => {
         const nextTitle = titleDraft.trim();
         if (nextTitle) renameProject(projectId, nextTitle);
         setTitleEditing(false);
-        // setTitleEditing is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [projectId, renameProject, titleDraft]);
+    }, [projectId, renameProject, setTitleEditing, titleDraft]);
 
-    const preventCanvasContextMenu = useCallback((event: ReactMouseEvent) => {
-        if ((event.target as HTMLElement).closest("[data-node-id]")) return;
-        event.preventDefault();
-        setContextMenu(null);
-        // setContextMenu is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    const preventCanvasContextMenu = useCallback(
+        (event: ReactMouseEvent) => {
+            if ((event.target as HTMLElement).closest("[data-node-id]")) return;
+            event.preventDefault();
+            setContextMenu(null);
+        },
+        [setContextMenu],
+    );
+
+    const handleConnectionSelect = useCallback(
+        (connectionId: string) => {
+            setSelectedConnectionId(connectionId);
+            setSelectedNodeIds(new Set());
+            setContextMenu(null);
+        },
+        [setContextMenu, setSelectedConnectionId, setSelectedNodeIds],
+    );
+
+    const handleConnectionContextMenu = useCallback(
+        (event: ReactMouseEvent<SVGPathElement>, connectionId: string) => {
+            setSelectedConnectionId(connectionId);
+            setSelectedNodeIds(new Set());
+            setContextMenu({ type: "connection", x: event.clientX, y: event.clientY, connectionId });
+        },
+        [setContextMenu, setSelectedConnectionId, setSelectedNodeIds],
+    );
 
     const insertAssistantImage = useCallback(
         async (image: CanvasAssistantImage) => {
@@ -830,9 +849,7 @@ function AwesomeCanvasPage() {
             setSelectedConnectionId(null);
             setDialogNodeId(id);
         },
-        // setNodes, setSelectedNodeIds, setSelectedConnectionId, setDialogNodeId are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [screenToCanvas, size.height, size.width],
+        [screenToCanvas, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, size.height, size.width],
     );
 
     const insertAssistantText = useCallback(
@@ -847,9 +864,7 @@ function AwesomeCanvasPage() {
             setSelectedNodeIds(new Set([node.id]));
             setSelectedConnectionId(null);
         },
-        // setNodes, setSelectedNodeIds, setSelectedConnectionId are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [screenToCanvas, size.height, size.width],
+        [screenToCanvas, setNodes, setSelectedConnectionId, setSelectedNodeIds, size.height, size.width],
     );
 
     const handleAssetInsert = useCallback(
@@ -879,9 +894,7 @@ function AwesomeCanvasPage() {
             }
             setAssetPickerOpen(false);
         },
-        // setNodes, setSelectedNodeIds, setAssetPickerOpen are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [insertAssistantImage, insertAssistantText, screenToCanvas, size.height, size.width],
+        [insertAssistantImage, insertAssistantText, screenToCanvas, setAssetPickerOpen, setNodes, setSelectedNodeIds, size.height, size.width],
     );
 
     const handleCreateNodeFromTemplate = useCallback(
@@ -902,32 +915,33 @@ function AwesomeCanvasPage() {
             setSelectedConnectionId(null);
             setDialogNodeId(newNode.id);
         },
-        // setNodes, setSelectedNodeIds, setSelectedConnectionId, setDialogNodeId are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [getCanvasCenter],
+        [getCanvasCenter, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     // Memoize every callback and render function passed to CanvasNode.
     // CanvasNode uses React.memo, but new prop references would invalidate it on every render and rerender every node
     // during click, hover, or viewport changes, which is especially expensive for Markdown. These useCallback values
     // and their memoized map/handler dependencies remain stable during interaction, so unchanged nodes do not rerender.
-    const handleNodeHoverStart = useCallback((nodeId: string) => {
-        if (nodeDraggingRef.current) return;
-        setHoveredNodeId(nodeId);
-        // setHoveredNodeId is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-    const handleNodeHoverEnd = useCallback((nodeId: string) => {
-        setHoveredNodeId((current) => (current === nodeId ? null : current));
-        // setHoveredNodeId is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-    const handleNodeViewImage = useCallback((node: CanvasNodeData, imageId?: string) => {
-        setPreviewNodeId(node.id);
-        setPreviewImageId(imageId || null);
-        // setPreviewNodeId, setPreviewImageId are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    const handleNodeHoverStart = useCallback(
+        (nodeId: string) => {
+            if (nodeDraggingRef.current) return;
+            setHoveredNodeId(nodeId);
+        },
+        [setHoveredNodeId],
+    );
+    const handleNodeHoverEnd = useCallback(
+        (nodeId: string) => {
+            setHoveredNodeId((current) => (current === nodeId ? null : current));
+        },
+        [setHoveredNodeId],
+    );
+    const handleNodeViewImage = useCallback(
+        (node: CanvasNodeData, imageId?: string) => {
+            setPreviewNodeId(node.id);
+            setPreviewImageId(imageId || null);
+        },
+        [setPreviewImageId, setPreviewNodeId],
+    );
     const handleNodeRetry = useCallback(
         (node: CanvasNodeData) => {
             if (node.type === CanvasNodeType.Text && (node.metadata?.textCount || 1) > 1) {
@@ -936,19 +950,18 @@ function AwesomeCanvasPage() {
             }
             void handleRetryNode(node);
         },
-        // generateNodeRef is a stable ref
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [handleRetryNode],
+        [generateNodeRef, handleRetryNode],
     );
-    const handleNodeContextMenu = useCallback((event: ReactMouseEvent, nodeId: string) => {
-        event.preventDefault();
-        event.stopPropagation();
-        setSelectedNodeIds((current) => (current.has(nodeId) ? current : new Set([nodeId])));
-        setSelectedConnectionId(null);
-        setContextMenu({ type: "node", x: event.clientX, y: event.clientY, nodeId });
-        // setSelectedNodeIds, setSelectedConnectionId, setContextMenu are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    const handleNodeContextMenu = useCallback(
+        (event: ReactMouseEvent, nodeId: string) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setSelectedNodeIds((current) => (current.has(nodeId) ? current : new Set([nodeId])));
+            setSelectedConnectionId(null);
+            setContextMenu({ type: "node", x: event.clientX, y: event.clientY, nodeId });
+        },
+        [setContextMenu, setSelectedConnectionId, setSelectedNodeIds],
+    );
 
     const stableNodeCallbacks = useStableNodeCallbacks({
         onMouseDown: handleNodeMouseDown,
@@ -1006,9 +1019,22 @@ function AwesomeCanvasPage() {
                     }}
                 />
             ),
-        // setNodeImageSettingsOpen, setToolbarNodeId, setDialogNodeId are stable Zustand setters
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [configInputsById, confirmStopGeneration, connectedNodesByNodeId, disconnectNodeReference, handleConfigNodeChange, handleGenerateNode, handleNodePromptChange, mentionReferencesByNodeId, nodes, runningNodeId, startNodeReferenceSelection],
+        [
+            configInputsById,
+            confirmStopGeneration,
+            connectedNodesByNodeId,
+            disconnectNodeReference,
+            handleConfigNodeChange,
+            handleGenerateNode,
+            handleNodePromptChange,
+            mentionReferencesByNodeId,
+            nodes,
+            runningNodeId,
+            setDialogNodeId,
+            setNodeImageSettingsOpen,
+            setToolbarNodeId,
+            startNodeReferenceSelection,
+        ],
     );
 
     const renderNodeContentPanel = useCallback(
@@ -1026,9 +1052,7 @@ function AwesomeCanvasPage() {
                 }}
             />
         ),
-        // nodesRef is a stable ref, setDialogNodeId is a stable Zustand setter
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [configInputsById, confirmStopGeneration, handleConfigNodeChange, handleGenerateNode, runningNodeId],
+        [configInputsById, confirmStopGeneration, handleConfigNodeChange, handleGenerateNode, nodesRef, runningNodeId, setDialogNodeId],
     );
 
     if (!projectLoaded) return <CanvasRefreshShell />;
@@ -1086,19 +1110,11 @@ function AwesomeCanvasPage() {
                                 from={from}
                                 to={to}
                                 active={selectedConnectionId === connection.id || relatedHighlight.connectionIds.has(connection.id)}
-                                onSelect={() => {
-                                    setSelectedConnectionId(connection.id);
-                                    setSelectedNodeIds(new Set());
-                                    setContextMenu(null);
-                                }}
-                                onContextMenu={(event) => {
-                                    setSelectedConnectionId(connection.id);
-                                    setSelectedNodeIds(new Set());
-                                    setContextMenu({ type: "connection", x: event.clientX, y: event.clientY, connectionId: connection.id });
-                                }}
+                                onSelect={handleConnectionSelect}
+                                onContextMenu={handleConnectionContextMenu}
                             />
                         ))}
-                        {connectingParams ? <ActiveConnectionPath node={nodeById.get(connectingParams.nodeId)} handle={connectingParams} mouseWorld={mouseWorld} target={connectionTargetNodeId ? nodeById.get(connectionTargetNodeId) : undefined} /> : null}
+                        {connectingParams ? <ActiveConnectionPath node={nodeById.get(connectingParams.nodeId)} handle={connectingParams} target={connectionTargetNodeId ? nodeById.get(connectionTargetNodeId) : undefined} /> : null}
                     </svg>
 
                     {visibleNodes.map((node) => (
@@ -1112,7 +1128,7 @@ function AwesomeCanvasPage() {
                             isConnectionTarget={connectionTargetNodeId === node.id}
                             isConnecting={Boolean(connectingParams)}
                             referenceSelectionState={!referencePickerNodeId ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) || !isCanvasReferenceNode(node, nodes) ? "disabled" : "available"}
-                            showPanel={!isNodeResizing && dialogNodeId === node.id && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
+                            showPanel={!isNodeResizing && dialogNodeId === node.id && !isBoxSelecting && !getNodeDefinition(node.type)?.hidePanel}
                             groupChildCount={groupChildCountById.get(node.id) || 0}
                             isGroupDropTarget={dropTargetGroupId === node.id}
                             batchExpanded={expandedBatchNodeIds.has(node.id)}
@@ -1136,19 +1152,7 @@ function AwesomeCanvasPage() {
                         </button>
                     ) : null}
 
-                    {selectionBox ? (
-                        <svg
-                            className="pointer-events-none absolute z-[100] overflow-visible"
-                            style={{
-                                left: Math.min(selectionBox.startWorldX, selectionBox.currentWorldX),
-                                top: Math.min(selectionBox.startWorldY, selectionBox.currentWorldY),
-                                width: Math.abs(selectionBox.currentWorldX - selectionBox.startWorldX),
-                                height: Math.abs(selectionBox.currentWorldY - selectionBox.startWorldY),
-                            }}
-                        >
-                            <rect width="100%" height="100%" fill={theme.canvas.selectionFill} stroke={theme.canvas.selectionStroke} strokeOpacity={0.55} strokeWidth={1 / viewport.k} strokeDasharray={`${6 / viewport.k} ${4 / viewport.k}`} />
-                        </svg>
-                    ) : null}
+                    <CanvasSelectionBoxOverlay scale={viewport.k} />
                     {pendingConnectionCreate ? <ConnectionCreateMenu pending={pendingConnectionCreate} onCreate={(type) => createConnectedNode(type, pendingConnectionCreate)} onClose={cancelPendingConnectionCreate} /> : null}
                     {nodeCreatePosition ? (
                         <NodeCreateMenu
@@ -1189,7 +1193,7 @@ function AwesomeCanvasPage() {
                     onUngroup={(node) => ungroupSelection(new Set([node.id]))}
                 />
 
-                {hasMultipleSelectedNodes && !selectionBox ? (
+                {hasMultipleSelectedNodes && !isBoxSelecting ? (
                     <CanvasSelectionToolbar nodes={selectedNodes} viewport={viewport} showToolbar={!isNodeDragging && !isNodeResizing} canGroup={canGroupSelection} canUngroup={canUngroupSelection} onGroup={groupSelection} onUngroup={ungroupSelection} />
                 ) : null}
 

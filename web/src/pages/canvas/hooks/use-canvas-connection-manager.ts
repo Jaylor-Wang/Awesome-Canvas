@@ -133,7 +133,6 @@ export function useCanvasConnectionManager({
         [
             effectiveConfig.canvasImageCount,
             effectiveConfig.count,
-            effectiveConfig.imageModel,
             effectiveConfig.model,
             effectiveConfig.size,
             effectiveConfig.textModel,

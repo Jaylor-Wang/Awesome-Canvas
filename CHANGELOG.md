@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.55.0 - 2026-11-22
+
+- [安全] `canvas-mcp` 本地网关安全加固：移除 `GET /config` 对任意 Origin 的放行及自动持久化未知来源的漏洞，HTTP 与 WebSocket `/canvas-bridge` 均严格执行显式 Origin 白名单与常量时间 Token 校验（`timingSafeEqual`）。
+- [安全] `canvas-proxy` 本地转发代理全面加固：改用默认本机 Origin 白名单与可选 Token 校验，新增 SSRF 防护（拦截回环/私网/云元数据及重定向目标）、50 MB 默认请求体上限（超限返回 `413`）与上游流异常保护。
+- [安全] 配置导入加固与持久化修复：`importAppConfig` 修复未写回四大持久化子 Store 导致刷新丢失的问题，补全结构校验，并在导入含自定义模型脚本的配置文件前强制弹出二次安全确认；同步更新 `SECURITY.md` 与 `AGENTS.md`。
+- [MCP] 打通网关 `mode` 与 `timeoutSeconds` 配置闭环：`mcp.ts` 按 `CLI > 环境变量 > canvas-agent.json` 解析工具暴露模式，`ToolDispatcher` 动态读取 `timeoutSeconds` 并及时释放定时器（消除句柄滞留，MCP 单测耗时从 120s 降至 <1s）；修复 `session.resolveResult` 使 `/canvas/result` 的 `409` 分支生效。
+- [修复] 修复 `useMcpBridge` 首次重连后未重置 `retryTimer` 导致二次断线永久失联的问题，并在 `4401` 或缓存 Token 握手失败时自动清除过期缓存重探活；修复 `useCanvasHistory` 依赖链并新增防抖提交稳定性保障。
+- [性能] 画布高频交互态隔离与依赖大幅瘦身：将 `mouseWorld` 与 `selectionBox` 下沉至 `useCanvasUiStore` 独立订阅，为 `ConnectionPath` 增加 `React.memo`；彻底卸载未使用的 `@ant-design/pro-components`、`streamdown`、`class-variance-authority`、`@codemirror/lang-json`、`react-router` 及 `canvas-mcp` 僵尸依赖，消除 `--legacy-peer-deps`（`web` 净减 706 个依赖包，`vendor-antd` gzip 降至 370 KB）。
+- [工程] 修复 `vite.config.ts` 生产构建夹带 `stats.html` 及开发守护插件仅检测 `src/index.ts` 时间戳的问题；清零全仓 ESLint 警告与空 `catch`，回收孤儿单测并新增 `ci.yml` 自动化全量校验流水线（覆盖 `web`、`canvas-mcp`、`canvas-proxy`）。
+
 ## v0.50.0 - 2026-11-04
 
 - [智能体] 前端设置弹窗新增「智能体 / MCP」配置面板：集成网关状态探活指示灯（17371 端口）、地址与 Token 快捷复制显隐，以及 DSH 官方插件一键安装命令。

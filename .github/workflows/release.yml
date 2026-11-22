@@ -22,16 +22,32 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install dependencies
+      - name: Install web dependencies
         working-directory: web
-        run: npm install --legacy-peer-deps
-      - name: Run typecheck
+        run: npm ci
+
+      - name: Run web typecheck
         working-directory: web
         run: npm run typecheck
 
-      - name: Run unit tests
+      - name: Run web lint
+        working-directory: web
+        run: npm run lint
+
+      - name: Run web unit tests
         working-directory: web
         run: npm test -- --run
+
+      - name: Verify canvas-mcp
+        working-directory: canvas-mcp
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm test
+
+      - name: Verify canvas-proxy
+        working-directory: canvas-proxy
+        run: npm test
 
       - name: Build web application
         working-directory: web

@@ -48,7 +48,7 @@ cd Awesome-Canvas
 
 # 2. 启动前端工作台
 cd web
-npm install --legacy-peer-deps
+npm install
 npm run dev
 ```
 

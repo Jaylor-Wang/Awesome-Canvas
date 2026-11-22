@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import net from "node:net";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,19 @@ import react from "@vitejs/plugin-react";
 import { visualizer } from "rollup-plugin-visualizer";
 import { defineConfig, type Plugin } from "vite";
 import { parseChangelog } from "./src/lib/release";
+
+function getLatestSourceMtimeMs(dir: string): number {
+    let latest = 0;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = resolve(dir, entry.name);
+        if (entry.isDirectory()) {
+            latest = Math.max(latest, getLatestSourceMtimeMs(fullPath));
+        } else if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
+            latest = Math.max(latest, statSync(fullPath).mtimeMs);
+        }
+    }
+    return latest;
+}
 
 const webDir = dirname(fileURLToPath(import.meta.url));
 const localVersion = readFileSync(resolve(webDir, "../VERSION"), "utf8").trim() || "dev";
@@ -89,7 +102,7 @@ function canvasGatewayPlugin(): Plugin {
 
                 if (hasDist && hasTsx) {
                     const distMtime = statSync(distEntry).mtimeMs;
-                    const srcMtime = statSync(srcEntry).mtimeMs;
+                    const srcMtime = getLatestSourceMtimeMs(resolve(mcpDir, "src"));
                     execArgs = srcMtime > distMtime ? [tsxCli, srcEntry] : [distEntry];
                 } else if (hasDist) {
                     execArgs = [distEntry];
@@ -146,7 +159,7 @@ export default defineConfig({
         react(),
         localVersionManifest(),
         canvasGatewayPlugin(),
-        visualizer({ open: false, filename: "dist/stats.html", gzipSize: true }),
+        ...(process.env.ANALYZE === "true" ? [visualizer({ open: false, filename: "dist/stats.html", gzipSize: true })] : []),
     ],
     resolve: {
         alias: {

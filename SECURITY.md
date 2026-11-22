@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-infinite-canvas is in active development. Security fixes are accepted for the
+Awesome Canvas is in active development. Security fixes are accepted for the
 `main` branch and the latest tagged release. Older versions may be handled on a
 best-effort basis.
 
@@ -16,7 +16,7 @@ Preferred reporting channels:
 1. Use GitHub private vulnerability reporting or a GitHub Security Advisory for
    this repository, if available.
 2. If a private GitHub report is not available, email `1844025705@qq.com` with
-   the subject `[infinite-canvas security]`.
+   the subject `[awesome-canvas security]`.
 3. If neither private channel is available, open a public issue that asks for a
    private contact channel and does not include technical exploit details.
 
@@ -27,36 +27,55 @@ Please include:
 - Impact and attack scenario.
 - Any relevant logs, screenshots, or proof of concept, with secrets removed.
 - Whether the issue affects local-only usage, hosted deployments, browser
-  storage, WebDAV sync, AI provider configuration, or API proxy behavior.
+  storage, WebDAV sync, custom model scripts, `canvas-mcp` gateway, or
+  `canvas-proxy` forwarding behavior.
 
-## Scope
+## Security Model & Scope
 
-### Canvas node plugins
+### Local-first architecture & no third-party node plugin marketplace
 
-The canvas supports third-party node plugins loaded from a remote URL. By
-design, an installed plugin's code runs directly inside the web app with full
-access to the page, including locally stored data such as AI API keys. This is
-an intentional trade-off for extensibility, and the installer shows a warning
-before installing. Therefore:
+Per `docs/ADR.md` (ADR-006), Awesome Canvas is a local-first single-user studio:
+all canvas projects, assets, and API keys are stored locally in the browser and
+sent directly to user-configured model providers. The app does **not** load
+third-party remote canvas node plugins.
 
-- Only install plugins from sources you trust.
-- Reports that a *malicious plugin* can access page data or API keys are **out
-  of scope** — that is the documented behavior of the trust model.
-- Reports **in scope** include: the app loading/executing plugin code without
-  the install confirmation, a plugin escaping its declared node type to break
-  core app integrity in ways not implied by "runs in the page", or the plugin
-  source cache being writable by an unrelated origin.
+### Custom model call scripts (`model-plugin.ts`)
+
+Users may author custom JavaScript model adapter scripts in provider channel
+settings to adapt non-standard model APIs. By design, custom scripts execute in
+the page context with access to locally stored data (including API keys).
+
+- Only author or import custom model scripts from sources you trust.
+- Importing a settings JSON containing custom scripts requires explicit user
+  confirmation before any configuration is persisted.
+- Reports that a *user-approved* malicious custom script can read page data or
+  API keys are **out of scope** (documented trust boundary).
+- Reports **in scope** include: executing custom scripts from an imported file
+  without user confirmation, XSS, or arbitrary code execution via canvas/asset
+  imports.
+
+### Local MCP gateway (`canvas-mcp`) & CORS proxy (`canvas-proxy`)
+
+- `canvas-mcp` binds strictly to `127.0.0.1`, enforces an explicit CORS &
+  WebSocket `Origin` allowlist (`http://localhost:3000`, `http://127.0.0.1:3000`,
+  plus user-configured `origins` / `CANVAS_ALLOWED_ORIGINS`), never
+  auto-whitelists unknown origins, and authenticates API/WebSocket clients with
+  constant-time token verification.
+- `canvas-proxy` binds strictly to `127.0.0.1`, enforces an `Origin` allowlist,
+  optional token authentication, request body size limits, and SSRF filtering
+  against loopback/private/link-local addresses (including redirect hops).
 
 Examples of in-scope reports:
 
-- Cross-site scripting or token exfiltration in the web app.
+- Cross-site scripting, origin allowlist bypass, or token exfiltration in the
+  web app, `canvas-mcp`, or `canvas-proxy`.
+- SSRF bypass in `canvas-proxy` or unauthorized cross-origin access to local
+  services.
 - Exposure of locally stored API keys or synced canvas data caused by project
   code.
-- Unsafe file handling, import/export behavior, or WebDAV proxy behavior.
-- Authentication, authorization, or access-control flaws in project-managed
-  features.
-- Supply-chain issues that are exploitable through this repository's shipped
-  code or default configuration.
+- Unsafe file handling, import/export behavior, or WebDAV sync behavior.
+- Supply-chain issues exploitable through this repository's shipped code or
+  default configuration.
 
 Examples that are usually out of scope:
 
@@ -77,4 +96,3 @@ this community project.
 
 Please allow time for investigation and remediation before publishing details.
 Credit will be given on request unless you prefer to remain anonymous.
-

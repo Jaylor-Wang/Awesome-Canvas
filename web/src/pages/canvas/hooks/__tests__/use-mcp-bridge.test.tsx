@@ -322,4 +322,54 @@ describe("useMcpBridge", () => {
             }),
         );
     });
+
+    it("reconnects reliably across multiple consecutive disconnects and clears stale token on 4401", async () => {
+        vi.useFakeTimers();
+        try {
+            localStorage.setItem("canvas-agent-token", "stale-token");
+            vi.mocked(canvasMcpApi.discoverAgentConfig).mockResolvedValue({ ok: true, token: "fresh-token" });
+
+            let capturedCallbacks: Parameters<typeof canvasMcpApi.connectCanvasBridge>[3] | undefined;
+            vi.mocked(canvasMcpApi.connectCanvasBridge).mockImplementation((_endpoint, _token, _clientId, callbacks) => {
+                capturedCallbacks = callbacks;
+            });
+
+            setupBridge();
+            await act(async () => {
+                await Promise.resolve();
+            });
+
+            expect(canvasMcpApi.connectCanvasBridge).toHaveBeenCalledTimes(1);
+            expect(canvasMcpApi.connectCanvasBridge).toHaveBeenLastCalledWith(expect.any(String), "stale-token", expect.any(String), expect.any(Object));
+
+            // 1st disconnect with 4401 must evict cached token and reconnect after 4s with fresh token.
+            act(() => {
+                if (capturedCallbacks && typeof capturedCallbacks !== "function") {
+                    capturedCallbacks.onDisconnected?.({ code: 4401, reason: "invalid token" });
+                }
+            });
+            expect(localStorage.getItem("canvas-agent-token")).toBeNull();
+
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(4000);
+            });
+            expect(canvasMcpApi.connectCanvasBridge).toHaveBeenCalledTimes(2);
+            expect(canvasMcpApi.connectCanvasBridge).toHaveBeenLastCalledWith(expect.any(String), "fresh-token", expect.any(String), expect.any(Object));
+
+            // Simulate successful open followed by a 2nd disconnect; reconnect must fire again.
+            act(() => {
+                if (capturedCallbacks && typeof capturedCallbacks !== "function") {
+                    capturedCallbacks.onConnected?.({ clientId: "c1" });
+                    capturedCallbacks.onDisconnected?.({ code: 1006 });
+                }
+            });
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(4000);
+            });
+            expect(canvasMcpApi.connectCanvasBridge).toHaveBeenCalledTimes(3);
+        } finally {
+            localStorage.removeItem("canvas-agent-token");
+            vi.useRealTimers();
+        }
+    });
 });

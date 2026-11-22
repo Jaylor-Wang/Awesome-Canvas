@@ -48,6 +48,10 @@ const SITE_TOOLS = new Set<ToolName>([
     "generation_get_status",
 ]);
 
+export type CanvasSessionOptions = {
+    getToolTimeoutMs?: () => number;
+};
+
 /** 管理网页画布连接、状态同步和工具请求。 */
 export class CanvasSession {
     private sseBridge = new SseBridge();
@@ -55,9 +59,10 @@ export class CanvasSession {
     private clientFocusOrder = new Map<string, number>();
     private focusSequence = 0;
     private stateManager = new CanvasStateManager();
-    private toolDispatcher = new ToolDispatcher();
+    private toolDispatcher: ToolDispatcher;
 
-    constructor() {
+    constructor(options?: CanvasSessionOptions) {
+        this.toolDispatcher = new ToolDispatcher(options?.getToolTimeoutMs);
         this.wsBridge.onMessage("state_sync", (clientId, data) => {
             if (data.snapshot) {
                 this.updateState(data.snapshot, clientId);
@@ -158,10 +163,9 @@ export class CanvasSession {
     canvasStateForClient(clientId: string) {
         return this.stateManager.get(clientId);
     }
-    /** 接收网页返回的工具调用结果（兼容旧方法名，返回成功标志）。 */
+    /** 接收网页返回的工具调用结果（返回是否匹配到待处理请求）。 */
     resolveResult(clientId: string, body: { requestId?: string; error?: string; result?: unknown }) {
-        this.toolDispatcher.resolveResult(clientId, body);
-        return true;
+        return this.toolDispatcher.resolveResult(clientId, body);
     }
 
 

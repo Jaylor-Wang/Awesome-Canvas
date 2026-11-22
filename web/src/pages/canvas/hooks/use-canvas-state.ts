@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, Position, SelectionBox, ViewportTransform, ContextMenuState, ConnectionHandle } from "@/types/canvas";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { PendingConnectionCreate } from "@/components/canvas/canvas-create-menus";
+import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 
 export type CanvasStateRefs = {
     nodesRef: React.RefObject<CanvasNodeData[]>;
@@ -29,12 +30,10 @@ export type CanvasState = {
     selectedConnectionId: string | null;
     hoveredNodeId: string | null;
 
-    // Interaction state
+    // Interaction state (mouseWorld & selectionBox live in useCanvasUiStore to avoid 60fps page rerenders)
     connectingParams: ConnectionHandle | null;
     connectionTargetNodeId: string | null;
     pendingConnectionCreate: PendingConnectionCreate | null;
-    mouseWorld: Position;
-    selectionBox: SelectionBox | null;
     contextMenu: ContextMenuState | null;
     nodeCreatePosition: Position | null;
 
@@ -132,7 +131,8 @@ export type CanvasStateSetters = {
 
 /**
  * Central canvas state management hook.
- * Consolidates all useState and useRef calls for the canvas page.
+ * Consolidates canvas React state with memoized stable setters/refs and delegates
+ * high-frequency transient states (mouseWorld, selectionBox) to useCanvasUiStore.
  */
 export function useCanvasState() {
     // Core canvas state
@@ -145,7 +145,7 @@ export function useCanvasState() {
     const [showImageInfo, setShowImageInfo] = useState(false);
 
     // Selection state
-    const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
+    const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(() => new Set());
     const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
@@ -153,8 +153,6 @@ export function useCanvasState() {
     const [connectingParams, setConnectingParams] = useState<ConnectionHandle | null>(null);
     const [connectionTargetNodeId, setConnectionTargetNodeId] = useState<string | null>(null);
     const [pendingConnectionCreate, setPendingConnectionCreate] = useState<PendingConnectionCreate | null>(null);
-    const [mouseWorld, setMouseWorld] = useState<Position>({ x: 0, y: 0 });
-    const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
 
@@ -181,7 +179,7 @@ export function useCanvasState() {
     const [previewImageId, setPreviewImageId] = useState<string | null>(null);
     const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
-    const [expandedBatchNodeIds, setExpandedBatchNodeIds] = useState<Set<string>>(new Set());
+    const [expandedBatchNodeIds, setExpandedBatchNodeIds] = useState<Set<string>>(() => new Set());
 
     // Drag state
     const [isNodeDragging, setIsNodeDragging] = useState(false);
@@ -202,8 +200,28 @@ export function useCanvasState() {
     const viewportRef = useRef(viewport);
     const connectingParamsRef = useRef(connectingParams);
     const connectionTargetNodeIdRef = useRef(connectionTargetNodeId);
-    const selectionBoxRef = useRef(selectionBox);
+    const selectionBoxRef = useRef<SelectionBox | null>(null);
     const pendingConnectionCreateRef = useRef(pendingConnectionCreate);
+
+    const setMouseWorld: React.Dispatch<React.SetStateAction<Position>> = useCallback((value) => {
+        const store = useCanvasUiStore.getState();
+        const next = typeof value === "function" ? value(store.mouseWorld) : value;
+        store.setMouseWorld(next);
+    }, []);
+
+    const setSelectionBox: React.Dispatch<React.SetStateAction<SelectionBox | null>> = useCallback((value) => {
+        const store = useCanvasUiStore.getState();
+        const next = typeof value === "function" ? value(store.selectionBox) : value;
+        selectionBoxRef.current = next;
+        store.setSelectionBox(next);
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            selectionBoxRef.current = null;
+            useCanvasUiStore.getState().resetInteractionState();
+        };
+    }, []);
 
     useLayoutEffect(() => {
         nodesRef.current = nodes;
@@ -214,10 +232,6 @@ export function useCanvasState() {
         connectionTargetNodeIdRef.current = connectionTargetNodeId;
         pendingConnectionCreateRef.current = pendingConnectionCreate;
     }, [nodes, connections, selectedNodeIds, viewport, connectingParams, connectionTargetNodeId, pendingConnectionCreate]);
-
-    useLayoutEffect(() => {
-        selectionBoxRef.current = selectionBox;
-    }, [selectionBox]);
 
     // Utility to convert screen coordinates to canvas world coordinates
     const screenToCanvas = useCallback((clientX: number, clientY: number, containerRect: DOMRect | null) => {
@@ -245,8 +259,6 @@ export function useCanvasState() {
         connectingParams,
         connectionTargetNodeId,
         pendingConnectionCreate,
-        mouseWorld,
-        selectionBox,
         contextMenu,
         nodeCreatePosition,
         canvasTool,
@@ -278,63 +290,70 @@ export function useCanvasState() {
         historyState,
     };
 
-    const setters: CanvasStateSetters = {
-        setNodes,
-        setConnections,
-        setChatSessions,
-        setActiveChatId,
-        setViewport,
-        setBackgroundMode,
-        setShowImageInfo,
-        setSelectedNodeIds,
-        setSelectedConnectionId,
-        setHoveredNodeId,
-        setConnectingParams,
-        setConnectionTargetNodeId,
-        setPendingConnectionCreate,
-        setMouseWorld,
-        setSelectionBox,
-        setContextMenu,
-        setNodeCreatePosition,
-        setCanvasTool,
-        setSize,
-        setIsMiniMapOpen,
-        setClearConfirmOpen,
-        setAssetPickerOpen,
-        setProjectLoaded,
-        setToolbarNodeId,
-        setNodeImageSettingsOpen,
-        setDialogNodeId,
-        setInfoNodeId,
-        setCropNodeId,
-        setMaskEditNodeId,
-        setSplitNodeId,
-        setUpscaleNodeId,
-        setSuperResolveNodeId,
-        setAngleNodeId,
-        setPreviewNodeId,
-        setPreviewImageId,
-        setRunningNodeId,
-        setReferencePickerNodeId,
-        setExpandedBatchNodeIds,
-        setIsNodeDragging,
-        setIsNodeResizing,
-        setDropTargetGroupId,
-        setTitleEditing,
-        setTitleDraft,
-        setHistoryState,
-    };
+    // React useState setters and useCallback store dispatchers are referentially stable.
+    const setters = useMemo<CanvasStateSetters>(
+        () => ({
+            setNodes,
+            setConnections,
+            setChatSessions,
+            setActiveChatId,
+            setViewport,
+            setBackgroundMode,
+            setShowImageInfo,
+            setSelectedNodeIds,
+            setSelectedConnectionId,
+            setHoveredNodeId,
+            setConnectingParams,
+            setConnectionTargetNodeId,
+            setPendingConnectionCreate,
+            setMouseWorld,
+            setSelectionBox,
+            setContextMenu,
+            setNodeCreatePosition,
+            setCanvasTool,
+            setSize,
+            setIsMiniMapOpen,
+            setClearConfirmOpen,
+            setAssetPickerOpen,
+            setProjectLoaded,
+            setToolbarNodeId,
+            setNodeImageSettingsOpen,
+            setDialogNodeId,
+            setInfoNodeId,
+            setCropNodeId,
+            setMaskEditNodeId,
+            setSplitNodeId,
+            setUpscaleNodeId,
+            setSuperResolveNodeId,
+            setAngleNodeId,
+            setPreviewNodeId,
+            setPreviewImageId,
+            setRunningNodeId,
+            setReferencePickerNodeId,
+            setExpandedBatchNodeIds,
+            setIsNodeDragging,
+            setIsNodeResizing,
+            setDropTargetGroupId,
+            setTitleEditing,
+            setTitleDraft,
+            setHistoryState,
+        }),
+        [setMouseWorld, setSelectionBox],
+    );
 
-    const refs: CanvasStateRefs = {
-        nodesRef,
-        connectionsRef,
-        selectedNodeIdsRef,
-        viewportRef,
-        connectingParamsRef,
-        connectionTargetNodeIdRef,
-        selectionBoxRef,
-        pendingConnectionCreateRef,
-    };
+    const refs = useMemo<CanvasStateRefs>(
+        () => ({
+            nodesRef,
+            connectionsRef,
+            selectedNodeIdsRef,
+            viewportRef,
+            connectingParamsRef,
+            connectionTargetNodeIdRef,
+            selectionBoxRef,
+            pendingConnectionCreateRef,
+        }),
+        [],
+    );
 
     return {
         state,

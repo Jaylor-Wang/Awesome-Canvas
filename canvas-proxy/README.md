@@ -17,10 +17,10 @@ npx @jaylor-wang/canvas-proxy@latest
 可选参数：
 
 ```bash
-npx @jaylor-wang/canvas-proxy@latest --port 23210 --host 127.0.0.1
+npx @jaylor-wang/canvas-proxy@latest --port 23210 --host 127.0.0.1 --allow-origin http://localhost:3000 --max-body-mb 50
 ```
 
-也支持 `PORT` / `HOST` 环境变量。
+也支持 `PORT` / `HOST` / `CANVAS_PROXY_ALLOWED_ORIGINS` / `CANVAS_PROXY_TOKEN` / `CANVAS_PROXY_MAX_BODY_BYTES` 环境变量，以及 `--token <secret>`、`--allow-private`、`--allow-all-origins` 选项。
 
 ## 转发规则
 
@@ -49,7 +49,7 @@ http://127.0.0.1:23210/https://api.openai.com/v1/models
 
 ## 安全提示
 
-代理默认只监听 `127.0.0.1`，仅本机可访问。它会转发任何请求到任何地址，请不要用 `--host 0.0.0.0` 暴露到公网。API Key 依然由浏览器持有并随请求转发，代理本身不存储。
+代理默认只监听 `127.0.0.1`，仅允许默认本机前端来源（`http://localhost:3000`、`http://127.0.0.1:3000` 及通过 `--allow-origin` / `CANVAS_PROXY_ALLOWED_ORIGINS` 显式配置的来源），默认禁止转发至回环/私网/云元数据地址（含重定向目标），并限制单次请求体默认最大 50 MB。请不要用 `--host 0.0.0.0` 暴露到公网。API Key 依然由浏览器持有并随请求转发，代理本身不存储。
 
 ## 环境要求
 

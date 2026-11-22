@@ -59,6 +59,12 @@ export function ConfigAgentPanel() {
         void fetchGatewayConfig();
     }, [fetchGatewayConfig]);
 
+    useEffect(() => {
+        return () => {
+            if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+        };
+    }, []);
+
     // 持久化更新到本地网关 (~/.awesome-canvas/canvas-agent.json)
     const syncConfigToGateway = useCallback(
         async (nextMode: "core" | "all", nextTimeout: number) => {
@@ -163,7 +169,7 @@ export function ConfigAgentPanel() {
                 </div>
                 <div className="mb-3 text-xs text-stone-500">{t("config.agent.modeDescription")}</div>
 
-                <Radio.Group value={mode} onChange={(e) => handleModeChange(e.target.value)} className="w-full grid gap-2.5 sm:grid-cols-2">
+                <Radio.Group value={mode} disabled={saving} onChange={(e) => handleModeChange(e.target.value)} className="w-full grid gap-2.5 sm:grid-cols-2">
                     <Radio value="core" className="!m-0 !flex !h-auto !items-start !rounded-lg !border !border-stone-200 !p-3 hover:!border-stone-400 dark:!border-stone-800 dark:hover:!border-stone-700">
                         <div className="ml-1">
                             <div className="font-medium text-stone-900 dark:text-stone-100">{t("config.agent.modeCore")}</div>
@@ -187,13 +193,13 @@ export function ConfigAgentPanel() {
                         <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">{t("config.agent.timeoutTitle")}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                        <Button size="small" type={timeoutSeconds === 60 ? "primary" : "default"} onClick={() => handleTimeoutChange(60)}>
+                        <Button size="small" loading={saving && timeoutSeconds === 60} disabled={saving} type={timeoutSeconds === 60 ? "primary" : "default"} onClick={() => handleTimeoutChange(60)}>
                             {t("config.agent.presetRegular")}
                         </Button>
-                        <Button size="small" type={timeoutSeconds === 180 ? "primary" : "default"} onClick={() => handleTimeoutChange(180)}>
+                        <Button size="small" loading={saving && timeoutSeconds === 180} disabled={saving} type={timeoutSeconds === 180 ? "primary" : "default"} onClick={() => handleTimeoutChange(180)}>
                             {t("config.agent.presetImage")}
                         </Button>
-                        <Button size="small" type={timeoutSeconds === 600 ? "primary" : "default"} onClick={() => handleTimeoutChange(600)}>
+                        <Button size="small" loading={saving && timeoutSeconds === 600} disabled={saving} type={timeoutSeconds === 600 ? "primary" : "default"} onClick={() => handleTimeoutChange(600)}>
                             {t("config.agent.presetVideo")}
                         </Button>
                     </div>
