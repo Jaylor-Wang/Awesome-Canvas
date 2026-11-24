@@ -96,11 +96,11 @@ Base URL 如果已经以 `/v1` 结尾，系统不会再追加 `/v1`。
 
 ## 外部 MCP 控制
 
-- 用 **OMP** 或 **Claude Code CLI** 通过标准 MCP（`stdio --core`）控制当前已打开的浏览器画布。
+- 用 **OMP** 或 **Antigravity** 通过标准 MCP（`stdio --core`）控制当前已打开的浏览器画布。
 - 优先读取 `canvas://current/state` 与 `canvas://current/selection`（服务端内存快照），写入统一走一次 `canvas_apply_ops`。
 - 必须保持画布标签页开启；未连接时立刻返回 `[NO_CANVAS]`。成功写入后顶栏提供 Undo 撤销。
 
-接入步骤见 [外部 Agent 接入 (OMP / Claude Code CLI)](/zh-CN/docs/overview/mcp-omp-claude-code)。
+接入步骤见 [外部 Agent 接入 (OMP / Antigravity)](/zh-CN/docs/overview/mcp-omp-antigravity)。
 
 ## 内置节点类型
 

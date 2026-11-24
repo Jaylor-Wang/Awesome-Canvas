@@ -37,7 +37,7 @@
 
 - **标准协议与客户端生态**：
   - 基于标准 Model Context Protocol（MCP）stdio 协议规范实现，底层通用兼容所有标准 MCP 客户端。
-  - 项目官方文档、调试脚本与工作流重点针对 **OMP** 与 **Claude Code CLI** 进行了深度优化与官方支持。
+  - 项目官方文档、调试脚本与工作流重点针对 **OMP** 与 **Antigravity** 进行了深度优化与官方支持。
 - **双层架构与通信链路**：
   - **常驻网关（Gateway）**：`canvas-mcp` 常驻服务默认监听 `127.0.0.1:17371`，前端画布通过全双工 WebSocket（`/canvas-bridge`）直连，实现毫秒级工具派发与状态同步。
   - **Stdio 适配器**：外部 Agent 统一执行 `node <path>/canvas-mcp/dist/index.js mcp [--core]`，以 stdio 子进程方式运行并把指令桥接至常驻网关。

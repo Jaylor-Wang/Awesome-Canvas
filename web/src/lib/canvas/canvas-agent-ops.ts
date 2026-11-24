@@ -2,14 +2,22 @@ import { nanoid } from "nanoid";
 
 import i18n from "@/i18n";
 import { getNodeSpec, isRegisteredNodeType } from "@/lib/canvas/node-registry";
-import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type ViewportTransform } from "@/types/canvas";
+import { CanvasNodeType, type CanvasConnection, type CanvasConnectionMetadata, type CanvasConnectionRole, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type ViewportTransform } from "@/types/canvas";
+
+const VALID_CONNECTION_ROLES = new Set<CanvasConnectionRole>(["general", "character", "style", "first_frame", "last_frame"]);
+
+function normalizeConnectionMetadata(metadata?: CanvasConnectionMetadata, role?: CanvasConnectionRole): CanvasConnectionMetadata | undefined {
+    const candidate = metadata?.role ?? role;
+    if (!candidate || candidate === "general" || !VALID_CONNECTION_ROLES.has(candidate)) return undefined;
+    return { role: candidate };
+}
 
 export type CanvasAgentOp =
     | { type: "add_node"; id?: string; nodeType?: CanvasNodeTypeId; title?: string; position?: { x: number; y: number }; x?: number; y?: number; width?: number; height?: number; metadata?: CanvasNodeMetadata }
     | { type: "update_node"; id: string; patch?: Partial<CanvasNodeData>; metadata?: CanvasNodeMetadata }
     | { type: "delete_node"; id?: string; ids?: string[]; nodeType?: CanvasNodeTypeId }
     | { type: "delete_connections"; id?: string; ids?: string[]; all?: boolean }
-    | { type: "connect_nodes"; id?: string; fromNodeId: string; toNodeId: string }
+    | { type: "connect_nodes"; id?: string; fromNodeId: string; toNodeId: string; metadata?: CanvasConnectionMetadata; role?: CanvasConnectionRole }
     | { type: "set_viewport"; viewport: ViewportTransform }
     | { type: "select_nodes"; ids: string[] }
     | { type: "run_generation"; nodeId: string; mode?: "text" | "image" | "video" | "audio"; prompt?: string };
@@ -28,6 +36,8 @@ export type AppliedOpResult = {
     index: number;
     type: string;
     success: boolean;
+    /** A queued operation was accepted for dispatch, not completed. */
+    status?: "queued";
     id?: string;
     error?: string;
 };
@@ -107,7 +117,8 @@ export function applyCanvasAgentOps(snapshot: CanvasAgentSnapshot, ops?: CanvasA
             const hasNodes = nodes.some((node) => node.id === op.fromNodeId) && nodes.some((node) => node.id === op.toNodeId);
             if (!exists && hasNodes) {
                 const connId = op.id || nanoid();
-                connections = [...connections, { id: connId, fromNodeId: op.fromNodeId, toNodeId: op.toNodeId }];
+                const metadata = normalizeConnectionMetadata(op.metadata, op.role);
+                connections = [...connections, { id: connId, fromNodeId: op.fromNodeId, toNodeId: op.toNodeId, ...(metadata ? { metadata } : {}) }];
                 appliedOps.push({ index, type: op.type, success: true, id: connId });
             } else {
                 appliedOps.push({ index, type: op.type, success: false, error: exists ? "Connection already exists" : "One or both nodes not found" });

@@ -1,9 +1,59 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { useCanvasStore } from "../use-canvas-store";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { flushPendingCanvasPersist, retryCanvasHydration, useCanvasStore } from "../use-canvas-store";
+
+const { getItem, setItem } = vi.hoisted(() => ({
+    getItem: vi.fn<(key: string) => Promise<string | null>>().mockResolvedValue(null),
+    setItem: vi.fn<(key: string, value: string) => Promise<void>>().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/localforage-storage", () => ({
+    canvasIndexedDbStorage: { getItem, setItem, removeItem: async () => {} },
+}));
 
 describe("useCanvasStore", () => {
-    beforeEach(() => {
+    beforeEach(async () => {
+        await flushPendingCanvasPersist();
         useCanvasStore.setState({ projects: [], deletedProjects: [] });
+        await flushPendingCanvasPersist();
+        setItem.mockClear();
+    });
+
+    it("exposes storage read failures without persisting empty data and recovers on retry", async () => {
+        const error = new Error("IndexedDB temporarily unavailable");
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            const id = useCanvasStore.getState().createProject("Existing canvas");
+            await flushPendingCanvasPersist();
+            const persisted = setItem.mock.lastCall![1];
+            setItem.mockClear();
+            getItem.mockRejectedValueOnce(error).mockResolvedValueOnce(persisted);
+            useCanvasStore.setState({ hydrated: false });
+
+            await useCanvasStore.persist.rehydrate();
+            expect(useCanvasStore.getState()).toMatchObject({ hydrated: false, hydrationError: error });
+            expect(setItem).not.toHaveBeenCalled();
+
+            await retryCanvasHydration();
+            expect(useCanvasStore.getState()).toMatchObject({ hydrated: true, hydrationError: null });
+            expect(useCanvasStore.getState().openProject(id)?.title).toBe("Existing canvas");
+        } finally {
+            log.mockRestore();
+        }
+    });
+
+    it("retains the newest project snapshot for an explicit retry when IndexedDB rejects a write", async () => {
+        const error = new Error("quota exceeded");
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            setItem.mockRejectedValueOnce(error);
+            const id = useCanvasStore.getState().createProject("Pending canvas");
+            await expect(flushPendingCanvasPersist()).rejects.toThrow(error);
+            await expect(flushPendingCanvasPersist()).resolves.toBeUndefined();
+            expect(setItem).toHaveBeenCalledTimes(2);
+            expect(JSON.parse(setItem.mock.lastCall![1]).state.projects[0].id).toBe(id);
+            expect(log).toHaveBeenCalledWith("Failed to persist canvas projects", error);
+        } finally {
+            log.mockRestore();
+        }
     });
 
     it("can create a new project with defaults", () => {

@@ -3,7 +3,7 @@
 ## Overview
 
 - [Quick Start](/docs/overview/quick-start)
-- [External Agent Access (OMP / Claude Code CLI)](/docs/overview/mcp-omp-claude-code)
+- [External Agent Access (OMP / Antigravity)](/docs/overview/mcp-omp-antigravity)
 - [Features](/docs/overview/features)
 - [Deploy on Render](/docs/overview/render)
 - [Docker Deployment](/docs/overview/docker)

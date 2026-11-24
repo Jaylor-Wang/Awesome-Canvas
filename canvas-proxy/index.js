@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import net from "node:net";
 import { createRequire } from "node:module";
-import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 
 const pkg = createRequire(import.meta.url)("./package.json");
@@ -26,8 +26,17 @@ const SKIP_REQUEST_HEADERS = new Set([
     "sec-fetch-site",
     "x-canvas-proxy-token",
 ]);
-/** fetch() already decoded and re-framed the body, so the upstream framing headers no longer apply. */
-const SKIP_RESPONSE_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"]);
+/** Sensitive auth headers that must be stripped when following a cross-origin redirect. */
+const CROSS_ORIGIN_STRIP_HEADERS = new Set([
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "x-goog-api-key",
+    "api-key",
+]);
+/** Hop-by-hop response headers that must not be forwarded verbatim. */
+const SKIP_RESPONSE_HEADERS = new Set(["transfer-encoding", "connection", "keep-alive"]);
 
 class ProxyHttpError extends Error {
     constructor(status, message) {
@@ -112,7 +121,7 @@ function isPrivateIp(address) {
     return true;
 }
 
-export async function assertSafeTarget(targetUrl, { allowPrivate = false, lookup = dns.lookup } = {}) {
+export async function resolveSafeTarget(targetUrl, { allowPrivate = false, lookup = dns.lookup } = {}) {
     let parsed;
     try {
         parsed = new URL(targetUrl);
@@ -122,17 +131,20 @@ export async function assertSafeTarget(targetUrl, { allowPrivate = false, lookup
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
         throw new ProxyHttpError(400, "only http and https targets are allowed");
     }
-    if (allowPrivate) return parsed.toString();
+    if (allowPrivate) {
+        return { url: parsed.toString(), parsed, address: null, family: null };
+    }
 
     const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")) {
         throw new ProxyHttpError(403, "loopback and private network targets are blocked");
     }
-    if (net.isIP(hostname)) {
+    const ipFamily = net.isIP(hostname);
+    if (ipFamily) {
         if (isPrivateIp(hostname)) {
             throw new ProxyHttpError(403, "loopback and private network targets are blocked");
         }
-        return parsed.toString();
+        return { url: parsed.toString(), parsed, address: hostname, family: ipFamily };
     }
 
     let records;
@@ -149,7 +161,18 @@ export async function assertSafeTarget(targetUrl, { allowPrivate = false, lookup
             throw new ProxyHttpError(403, "loopback and private network targets are blocked");
         }
     }
-    return parsed.toString();
+    const pinned = records[0];
+    return {
+        url: parsed.toString(),
+        parsed,
+        address: pinned.address,
+        family: pinned.family || net.isIP(pinned.address) || 4,
+    };
+}
+
+export async function assertSafeTarget(targetUrl, options = {}) {
+    const resolved = await resolveSafeTarget(targetUrl, options);
+    return resolved.url;
 }
 
 function readBody(req, maxBodyBytes) {
@@ -202,10 +225,12 @@ function requestHeaders(req) {
 
 function responseHeaders(upstream, corsHeaders) {
     const headers = { ...corsHeaders };
-    upstream.headers.forEach((value, key) => {
-        if (SKIP_RESPONSE_HEADERS.has(key) || key.startsWith("access-control-")) return;
-        headers[key] = value;
-    });
+    for (const [key, value] of Object.entries(upstream.headers)) {
+        if (value === undefined) continue;
+        const lower = key.toLowerCase();
+        if (SKIP_RESPONSE_HEADERS.has(lower) || lower.startsWith("access-control-")) continue;
+        headers[lower] = value;
+    }
     return headers;
 }
 
@@ -218,57 +243,128 @@ function logForward(method, target, outcome, startedAt) {
     console.log(`${new Date().toLocaleTimeString()} ${method} ${target} -> ${outcome} ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
 }
 
-async function fetchWithSafeRedirects(initialUrl, init, safetyOptions) {
-    let currentUrl = await assertSafeTarget(initialUrl, safetyOptions);
-    let currentMethod = init.method;
-    let currentBody = init.body;
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-        const response = await fetch(currentUrl, {
-            method: currentMethod,
-            headers: init.headers,
-            body: currentBody,
-            redirect: "manual",
+function createPinnedLookup(address, family) {
+    return (_hostname, opts, cb) => {
+        const callback = typeof opts === "function" ? opts : cb;
+        const all = typeof opts === "object" && opts !== null && Boolean(opts.all);
+        if (all) {
+            callback(null, [{ address, family }]);
+            return;
+        }
+        callback(null, address, family);
+    };
+}
+
+function stripHeaders(headers, namesToStrip) {
+    const next = {};
+    for (const [key, value] of Object.entries(headers)) {
+        if (namesToStrip.has(key.toLowerCase())) continue;
+        next[key] = value;
+    }
+    return next;
+}
+
+function sendUpstreamRequest(resolvedTarget, { method, headers, body, signal, requestImpl }) {
+    return new Promise((resolve, reject) => {
+        const { parsed, address, family } = resolvedTarget;
+        const cleanHostname = parsed.hostname.replace(/^\[|\]$/g, "");
+        const isHttps = parsed.protocol === "https:";
+        const requester = requestImpl || (isHttps ? httpsRequest : httpRequest);
+        const reqOptions = {
+            protocol: parsed.protocol,
+            hostname: cleanHostname,
+            port: parsed.port || undefined,
+            path: `${parsed.pathname}${parsed.search}`,
+            method,
+            headers,
+            ...(address ? { lookup: createPinnedLookup(address, family) } : {}),
+            ...(signal ? { signal } : {}),
+        };
+
+        const upstreamReq = requester(reqOptions, (upstreamRes) => {
+            resolve(upstreamRes);
         });
-        if (response.status >= 300 && response.status < 400) {
-            const location = response.headers.get("location");
-            if (!location) return response;
+        upstreamReq.on("error", (err) => {
+            reject(err);
+        });
+        if (body && body.length > 0) {
+            upstreamReq.write(body);
+        }
+        upstreamReq.end();
+    });
+}
+
+export async function requestWithSafeRedirects(initialUrl, init, safetyOptions = {}) {
+    let currentTarget = await resolveSafeTarget(initialUrl, safetyOptions);
+    let currentMethod = init.method || "GET";
+    let currentHeaders = { ...(init.headers || {}) };
+    let currentBody = init.body;
+
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const upstreamRes = await sendUpstreamRequest(currentTarget, {
+            method: currentMethod,
+            headers: currentHeaders,
+            body: currentBody,
+            signal: init.signal,
+            requestImpl: safetyOptions.requestImpl,
+        });
+        const statusCode = upstreamRes.statusCode || 502;
+        if (statusCode >= 300 && statusCode < 400) {
+            const rawLocation = upstreamRes.headers.location;
+            const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+            if (!location) return upstreamRes;
+            // Drain redirect response body before following next hop so sockets can be reused cleanly.
+            upstreamRes.resume();
             if (hop === MAX_REDIRECTS) {
                 throw new ProxyHttpError(502, "too many redirects");
             }
-            const nextUrl = new URL(location, currentUrl).toString();
-            currentUrl = await assertSafeTarget(nextUrl, safetyOptions);
-            if (response.status === 303 || ((response.status === 301 || response.status === 302) && currentMethod === "POST")) {
+            const nextUrl = new URL(location, currentTarget.url).toString();
+            const nextTarget = await resolveSafeTarget(nextUrl, safetyOptions);
+            if (nextTarget.parsed.origin !== currentTarget.parsed.origin) {
+                currentHeaders = stripHeaders(currentHeaders, CROSS_ORIGIN_STRIP_HEADERS);
+            }
+            if (statusCode === 303 || ((statusCode === 301 || statusCode === 302) && currentMethod === "POST")) {
                 currentMethod = "GET";
                 currentBody = undefined;
+                currentHeaders = stripHeaders(currentHeaders, new Set(["content-type", "content-length"]));
             }
+            currentTarget = nextTarget;
             continue;
         }
-        return response;
+        return upstreamRes;
     }
     throw new ProxyHttpError(502, "too many redirects");
 }
 
 async function forward(req, res, target, corsHeaders, options) {
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req, options.maxBodyBytes);
-    const upstream = await fetchWithSafeRedirects(
-        target,
-        { method: req.method, headers: requestHeaders(req), body },
-        { allowPrivate: options.allowPrivate, lookup: options.lookup },
-    );
-    // Logged as soon as the status line arrives, so a long SSE stream still shows up immediately.
-    res.writeHead(upstream.status, responseHeaders(upstream, corsHeaders));
-    if (!upstream.body) {
-        res.end();
-        return upstream.status;
+    const controller = new AbortController();
+    const abortUpstream = () => {
+        if (!res.writableEnded) controller.abort();
+    };
+    res.on("close", abortUpstream);
+    let upstream;
+    try {
+        upstream = await requestWithSafeRedirects(
+            target,
+            { method: req.method, headers: requestHeaders(req), body, signal: controller.signal },
+            { allowPrivate: options.allowPrivate, lookup: options.lookup, requestImpl: options.requestImpl },
+        );
+    } catch (error) {
+        res.off("close", abortUpstream);
+        throw error;
     }
-    // Streamed so that SSE responses (text generation) reach the browser chunk by chunk.
-    const stream = Readable.fromWeb(upstream.body);
-    stream.on("error", () => {
+    const status = upstream.statusCode || 502;
+    // Logged as soon as the status line arrives, so a long SSE stream still shows up immediately.
+    res.writeHead(status, responseHeaders(upstream, corsHeaders));
+    upstream.on("error", () => {
         if (!res.destroyed) res.destroy();
     });
-    res.on("close", () => stream.destroy());
-    stream.pipe(res);
-    return upstream.status;
+    res.on("close", () => {
+        if (!upstream.destroyed) upstream.destroy();
+    });
+    upstream.pipe(res);
+    return status;
 }
 
 export function createProxyServer(options = {}) {
@@ -278,6 +374,7 @@ export function createProxyServer(options = {}) {
     const token = options.token || "";
     const maxBodyBytes = Number.isFinite(options.maxBodyBytes) && options.maxBodyBytes > 0 ? options.maxBodyBytes : DEFAULT_MAX_BODY_BYTES;
     const lookup = options.lookup || dns.lookup;
+    const requestImpl = options.requestImpl;
     const quiet = Boolean(options.quiet);
 
     return createServer((req, res) => {
@@ -310,7 +407,7 @@ export function createProxyServer(options = {}) {
 
         const startedAt = Date.now();
         const method = req.method || "GET";
-        forward(req, res, target, corsHeaders, { allowPrivate, maxBodyBytes, lookup })
+        forward(req, res, target, corsHeaders, { allowPrivate, maxBodyBytes, lookup, requestImpl })
             .then((status) => {
                 if (!quiet) logForward(method, target, status, startedAt);
             })

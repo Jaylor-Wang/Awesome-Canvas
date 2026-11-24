@@ -4,7 +4,7 @@ import { imageToDataUrl } from "@/services/image-storage";
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
-import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
+import { CanvasNodeType, type CanvasConnection, type CanvasConnectionRole, type CanvasNodeData } from "@/types/canvas";
 import { getGenerationResourceNodes, getGroupResourceNodes } from "@/lib/canvas/canvas-resource-references";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
 
@@ -48,7 +48,7 @@ export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData
     const resourceInputs = flattenGenerationInputs(inputs);
     let textIndex = 0;
     const upstreamText = resourceInputs.flatMap((input) => (input.text ? [textBlock(generationLabel("text", textIndex++), input.text)] : [])).join("\n\n");
-    const referenceImages = resourceInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
+    const referenceImages = orderReferenceImagesByRole(resourceInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image)));
     const referenceVideos = resourceInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
     const referenceAudios = resourceInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
 
@@ -98,7 +98,7 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
 
     nextPrompt += prompt.slice(lastIndex);
     if (textBlocks.length) nextPrompt = `${nextPrompt.trim()}\n\n${textBlocks.join("\n\n")}`;
-    const referenceImages = selectedInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image));
+    const referenceImages = orderReferenceImagesByRole(selectedInputs.map((input) => input.image).filter((image): image is ReferenceImage => Boolean(image)));
     const referenceVideos = selectedInputs.map((input) => input.video).filter((video): video is ReferenceVideo => Boolean(video));
     const referenceAudios = selectedInputs.map((input) => input.audio).filter((audio): audio is ReferenceAudio => Boolean(audio));
 
@@ -127,13 +127,48 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], prompt: s
     };
 }
 
+function resolveIncomingConnectionRoles(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): Map<string, CanvasConnectionRole> {
+    const configConnection = connections.find((connection) => connection.fromNodeId === nodeId && nodes.find((node) => node.id === connection.toNodeId)?.type === CanvasNodeType.Config);
+    const targetNodeId = configConnection ? configConnection.toNodeId : nodeId;
+    const roles = new Map<string, CanvasConnectionRole>();
+    for (const connection of connections) {
+        if (connection.toNodeId !== targetNodeId) continue;
+        const role = connection.metadata?.role;
+        if (role && role !== "general") {
+            roles.set(connection.fromNodeId, role);
+        }
+    }
+    return roles;
+}
+
+function attachRole(resource: NodeGenerationResourceInput, role?: CanvasConnectionRole): NodeGenerationResourceInput {
+    if (!role || !resource.image) return resource;
+    return { ...resource, image: { ...resource.image, role } };
+}
+
+function orderReferenceImagesByRole(images: ReferenceImage[]): ReferenceImage[] {
+    const firstFrame = images.find((image) => image.role === "first_frame");
+    const lastFrame = images.find((image) => image.role === "last_frame" && image !== firstFrame);
+    if (!firstFrame && !lastFrame) return images;
+    const rest = images.filter((image) => image !== firstFrame && image !== lastFrame);
+    if (firstFrame && lastFrame) return [firstFrame, lastFrame, ...rest];
+    if (firstFrame) return [firstFrame, ...rest];
+    // Only last_frame is explicitly tagged: keep the first untagged image in slot 0 when present so frame-indexed consumers see [first, last].
+    if (rest.length > 0) return [rest[0]!, lastFrame!, ...rest.slice(1)];
+    return [lastFrame!];
+}
+
 export function buildNodeGenerationInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
+    const roleByNodeId = resolveIncomingConnectionRoles(nodeId, nodes, connections);
     return getGenerationResourceNodes(nodeId, nodes, connections).flatMap((node): NodeGenerationInput[] => {
+        const role = roleByNodeId.get(node.id);
         if (node.type === CanvasNodeType.Group) {
-            const children = getGroupResourceNodes(node.id, nodes).flatMap(readNodeGenerationResource);
+            const children = getGroupResourceNodes(node.id, nodes)
+                .flatMap(readNodeGenerationResource)
+                .map((resource) => attachRole(resource, role));
             return children.length ? [{ nodeId: node.id, type: "group", title: node.title, children }] : [];
         }
-        return readNodeGenerationResource(node);
+        return readNodeGenerationResource(node).map((resource) => attachRole(resource, role));
     });
 }
 

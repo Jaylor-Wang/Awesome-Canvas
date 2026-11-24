@@ -338,6 +338,8 @@ export default {
         importFailed: "Import failed. Select a valid canvas package.",
         opening: "Opening canvas...",
         loading: "Loading canvases...",
+        storageLoadFailed: "Could not load canvas projects from browser storage.",
+        retryStorageLoad: "Retry loading",
         exportSelected: "Export selected",
         deleteSelected: "Delete selected",
         deleteAll: "Delete all",
@@ -896,7 +898,7 @@ export default {
         },
         agent: {
             title: "Canvas Agent & MCP Gateway",
-            description: "Connects with the local daemon gateway via full-duplex WebSocket, enabling DSH, Claude Code, and OMP agents to inspect and manipulate the canvas directly.",
+            description: "Connects with the local daemon gateway via full-duplex WebSocket, enabling DSH, Antigravity, and OMP agents to inspect and manipulate the canvas directly.",
             gatewayStatus: "Gateway Status",
             online: "Ready (Port 17371)",
             offline: "Offline",

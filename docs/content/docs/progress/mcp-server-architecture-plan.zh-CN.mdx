@@ -5,7 +5,7 @@ description: 梳理画布现有工具资产与传输层架构，规划将内置 
 
 # 标准 MCP 架构与统一外部 Agent 控制规划
 
-本文档针对 Awesome Canvas 现存的内置 Agent 架构进行深度解剖，梳理现有工具资产与通信瓶颈，并制定将底层统一为**标准 MCP（Model Context Protocol）协议**的完整规划，实现由外部命令行 Agent（专属支持 **OMP** 与 **Claude Code CLI**）进行高响应、低延迟、标准化的画布控制。
+本文档针对 Awesome Canvas 现存的内置 Agent 架构进行深度解剖，梳理现有工具资产与通信瓶颈，并制定将底层统一为**标准 MCP（Model Context Protocol）协议**的完整规划，实现由外部 Agent（专属支持 **OMP** 与 **Antigravity**）进行高响应、低延迟、标准化的画布控制。
 
 ---
 
@@ -84,7 +84,7 @@ description: 梳理画布现有工具资产与传输层架构，规划将内置 
 | | `assets_list / assets_add` | 浏览器前端 | **是** | 检索或新增“我的资产” |
 
 ### 2.2 外部 Agent 工具暴露优化策略
-外部 Agent（如 OMP、Claude Code CLI）受限于 Context Window，工具过多容易引起决策幻觉。因此实行**分层暴露策略**：
+外部 Agent（如 OMP、Antigravity）受限于 Context Window，工具过多容易引起决策幻觉。因此实行**分层暴露策略**：
 
 1. **核心控制模式（Core Mode - 默认推荐，仅 10 个工具）**：
    - 读状态：`canvas_get_state`
@@ -102,7 +102,7 @@ description: 梳理画布现有工具资产与传输层架构，规划将内置 
 
 ```txt
 ┌─────────────────────────────────────────────────────────────┐
-│ 外部 MCP Client (OMP / Claude Code CLI)                      │
+│ 外部 MCP Client (OMP / Antigravity)                          │
 └──────────────────────────────┬──────────────────────────────┘
                                │
                                │ ① 标准 MCP 协议 (stdio 或 Streamable HTTP)
@@ -181,17 +181,17 @@ description: 梳理画布现有工具资产与传输层架构，规划将内置 
      - 改造 `web/src/components/agent/local-agent-panel.tsx`：
        - 移除：内置对话输入框、思考级别选择器、Codex 模型列表、Skill 草稿提炼。
        - 保留并强化：**MCP 连接指示灯**、**外部 Agent 实时调用日志流水**、**安全审查模式（敏感写操作一键确认/自动放行开关）**、**受控画布切换**。
-  3. **专属支持 OMP 与 Claude Code CLI**：
-     - 编写面向 OMP 与 Claude Code CLI 的快速注册与命令行指令，彻底移除对其他客户端的特定维护，聚焦于终端智能体。
+  3. **专属支持 OMP 与 Antigravity**：
+     - 编写面向 OMP 与 Antigravity 的快速注册与命令行指令，彻底移除对其他客户端的特定维护，聚焦于专业智能体。
 
 ---
 
 ## 四、验证标准与验收指标
 
 1. **时延基准**：
-   - `canvas_get_state` 响应时间 $\le 5\text{ms}$。
-   - `canvas_apply_ops`（包含前端 DOM/Canvas 重绘与 ACK）响应时间 $\le 30\text{ms}$。
+   - `canvas_get_state` 响应时间不超过 5 毫秒。
+   - `canvas_apply_ops`（包含前端 DOM/Canvas 重绘与 ACK）响应时间不超过 30 毫秒。
 2. **规范度检查**：
    - 通过 MCP 官方 Inspector（`@modelcontextprotocol/inspector`）测试，所有 Tools 与 Resources 100% 格式合规。
 3. **外部 Agent 联动验证**：
-   - 在 OMP 或 Claude Code CLI 中输入“在当前画布上创建一个以赛博朋克为主题的文生图工作流”，外部 Agent 正确调用工具并在网页画布上即时呈现节点连线与生成结果。
+   - 在 OMP 或 Antigravity 中输入“在当前画布上创建一个以赛博朋克为主题的文生图工作流”，外部 Agent 正确调用工具并在网页画布上即时呈现节点连线与生成结果。

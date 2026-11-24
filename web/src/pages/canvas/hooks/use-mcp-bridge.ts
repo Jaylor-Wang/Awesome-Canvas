@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { useNavigate } from "react-router-dom";
 import { message } from "antd";
 
@@ -11,9 +11,12 @@ import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-p
 import type { CanvasConnection, CanvasNodeData, ContextMenuState, ViewportTransform } from "@/types/canvas";
 
 type GenerateNodeRef = RefObject<((nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => Promise<void>) | null>;
+type GenerationOp = Extract<CanvasAgentOp, { type: "run_generation" }>;
+const CANVAS_NOT_READY = "[NO_CANVAS] Canvas project is still loading";
 
 export type McpBridgeParams = {
     projectId: string;
+    projectLoaded: boolean;
     title: string | undefined;
     nodes: CanvasNodeData[];
     connections: CanvasConnection[];
@@ -25,6 +28,9 @@ export type McpBridgeParams = {
     viewportRef: RefObject<ViewportTransform>;
     historyPausedRef?: RefObject<boolean>;
     generateNodeRef: GenerateNodeRef;
+    commitHistoryChange?: (before: { nodes: CanvasNodeData[]; connections: CanvasConnection[]; viewport?: ViewportTransform }, after: { nodes: CanvasNodeData[]; connections: CanvasConnection[]; viewport?: ViewportTransform }) => void;
+    undoCanvas?: () => void;
+    canUndo?: boolean;
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
     setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
     setSelectedNodeIds: Dispatch<SetStateAction<Set<string>>>;
@@ -38,18 +44,38 @@ const DEFAULT_MCP_ENDPOINT = "http://127.0.0.1:17371";
 /**
  * Canvas MCP 协议桥接器：
  * 1. 负责与本地 Canvas MCP Server 建立全双工 WebSocket 长连接；
- * 2. 同步画布快照供外部 Agent（OMP / Claude Code CLI）只读消费；
+ * 2. 同步画布快照供外部 Agent（OMP / Antigravity）只读消费；
  * 3. 接收并原子执行外部 Agent 工具调用（canvas_apply_ops、site_tools 等）；
- * 4. 外部批量写入时自动保留前置快照，提供 Undo 撤销条保护与状态回刷。
+ * 4. 外部批量写入直接并入主画布历史栈（useCanvasHistory），与顶栏 Undo / Ctrl+Z 保持唯一撤销路径。
  */
 export function useMcpBridge(params: McpBridgeParams) {
-    const { projectId, title, nodes, connections, selectedNodeIds, viewport, nodesRef, connectionsRef, selectedNodeIdsRef, viewportRef, generateNodeRef, setNodes, setConnections, setSelectedNodeIds, setSelectedConnectionId, setViewport, setContextMenu } =
-        params;
+    const {
+        projectId,
+        projectLoaded,
+        title,
+        nodes,
+        connections,
+        selectedNodeIds,
+        viewport,
+        nodesRef,
+        connectionsRef,
+        selectedNodeIdsRef,
+        viewportRef,
+        generateNodeRef,
+        commitHistoryChange,
+        undoCanvas,
+        canUndo = false,
+        setNodes,
+        setConnections,
+        setSelectedNodeIds,
+        setSelectedConnectionId,
+        setViewport,
+        setContextMenu,
+    } = params;
 
     const navigate = useNavigate();
     const setMcpCanvasContext = useMcpStore((state) => state.setCanvasContext);
     const setMcpState = useMcpStore((state) => state.setMcpState);
-    const [agentUndoSnapshot, setAgentUndoSnapshot] = useState<CanvasAgentSnapshot | null>(null);
     const projectTitle = title || i18n.t("canvas.project.untitled", "Untitled");
 
     const clientIdRef = useRef<string>(typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `canvas-${Date.now()}`);
@@ -75,7 +101,14 @@ export function useMcpBridge(params: McpBridgeParams) {
     // 原子执行外部 Agent 提交的批量画布操作
     const applyAgentOps = useCallback(
         (ops?: CanvasAgentOp[]) => {
-            const safeOps = Array.isArray(ops) ? ops.filter((op) => op?.type) : [];
+            if (!projectLoaded) throw new Error(CANVAS_NOT_READY);
+            const canvasOps: Array<{ index: number; op: CanvasAgentOp }> = [];
+            const generationOps: Array<{ index: number; op: GenerationOp }> = [];
+            (Array.isArray(ops) ? ops : []).forEach((op, index) => {
+                if (!op?.type) return;
+                if (op.type === "run_generation") generationOps.push({ index, op });
+                else canvasOps.push({ index, op });
+            });
             const currentNodes = nodesRef.current || [];
             const currentConnections = connectionsRef.current || [];
             const currentSelected = selectedNodeIdsRef.current ? Array.from(selectedNodeIdsRef.current) : [];
@@ -90,11 +123,9 @@ export function useMcpBridge(params: McpBridgeParams) {
                 viewport: currentViewport,
             };
 
-            const generationOps = safeOps.filter((op): op is Extract<CanvasAgentOp, { type: "run_generation" }> => op.type === "run_generation" && Boolean(op.nodeId));
-
             const next = applyCanvasAgentOps(
                 before,
-                safeOps.filter((op) => op.type !== "run_generation"),
+                canvasOps.map(({ op }) => op),
             );
 
             if (nodesRef.current) nodesRef.current = next.nodes;
@@ -102,7 +133,7 @@ export function useMcpBridge(params: McpBridgeParams) {
             if (selectedNodeIdsRef.current) selectedNodeIdsRef.current = new Set(next.selectedNodeIds);
             if (viewportRef.current) viewportRef.current = next.viewport;
 
-            setAgentUndoSnapshot(before);
+            commitHistoryChange?.({ nodes: before.nodes, connections: before.connections, viewport: before.viewport }, { nodes: next.nodes, connections: next.connections, viewport: next.viewport });
             setNodes(next.nodes);
             setConnections(next.connections);
             setSelectedNodeIds(new Set(next.selectedNodeIds));
@@ -110,26 +141,23 @@ export function useMcpBridge(params: McpBridgeParams) {
             setViewport(next.viewport);
             setContextMenu(null);
 
-            if (generationOps.length) {
-                queueMicrotask(() =>
-                    generationOps.forEach((op) => {
-                        const target = nodesRef.current?.find((node) => node.id === op.nodeId);
-                        const prompt = op.prompt?.trim() ? op.prompt : (target?.metadata?.composerContent ?? target?.metadata?.prompt ?? "");
-                        void generateNodeRef.current?.(op.nodeId, op.mode || target?.metadata?.generationMode || "image", prompt);
-                    }),
-                );
-            }
-
-            const appliedOps = [...(next.appliedOps || [])];
-            generationOps.forEach((op) => {
-                const origIndex = safeOps.indexOf(op);
-                appliedOps.push({
-                    index: origIndex >= 0 ? origIndex : appliedOps.length,
-                    type: "run_generation",
-                    success: true,
-                    id: op.nodeId,
+            const appliedOps = next.appliedOps.map((result) => ({ ...result, index: canvasOps[result.index]!.index }));
+            for (const { op, index } of generationOps) {
+                const target = next.nodes.find((node) => node.id === op.nodeId);
+                const generate = generateNodeRef.current;
+                const receipt = { index, type: op.type, id: op.nodeId };
+                if (!target || !generate) {
+                    appliedOps.push({ ...receipt, success: false, error: target ? "Generation is unavailable" : "Node not found" });
+                    continue;
+                }
+                const prompt = op.prompt?.trim() ? op.prompt : (target.metadata?.composerContent ?? target.metadata?.prompt ?? "");
+                appliedOps.push({ ...receipt, success: true, status: "queued" });
+                queueMicrotask(() => {
+                    void generate(op.nodeId, op.mode || target.metadata?.generationMode || "image", prompt).catch((error: unknown) => {
+                        console.error("Failed to dispatch canvas generation", error);
+                    });
                 });
-            });
+            }
             appliedOps.sort((a, b) => a.index - b.index);
             const updatedSnapshot = { ...next, projectId, title: projectTitle, appliedOps };
             // 即时上报最新状态给 MCP 网关
@@ -138,42 +166,52 @@ export function useMcpBridge(params: McpBridgeParams) {
             }
             return updatedSnapshot;
         },
-        [connectionsRef, generateNodeRef, nodesRef, projectId, projectTitle, selectedNodeIdsRef, setConnections, setContextMenu, setNodes, setSelectedConnectionId, setSelectedNodeIds, setViewport, viewportRef],
+        [commitHistoryChange, connectionsRef, generateNodeRef, nodesRef, projectId, projectLoaded, projectTitle, selectedNodeIdsRef, setConnections, setContextMenu, setNodes, setSelectedConnectionId, setSelectedNodeIds, setViewport, viewportRef],
     );
 
-    // 撤销外部 Agent 最近一次批量写入
+    const syncSnapshotNow = useCallback(
+        (override?: Partial<Pick<CanvasAgentSnapshot, "nodes" | "connections" | "selectedNodeIds" | "viewport">>) => {
+            const snapshot: CanvasAgentSnapshot = {
+                projectId,
+                title: projectTitle,
+                nodes: override?.nodes ?? nodesRef.current ?? [],
+                connections: override?.connections ?? connectionsRef.current ?? [],
+                selectedNodeIds: override?.selectedNodeIds ?? (selectedNodeIdsRef.current ? Array.from(selectedNodeIdsRef.current) : []),
+                viewport: override?.viewport ?? viewportRef.current ?? { x: 0, y: 0, k: 1 },
+            };
+            if (projectLoaded && connectionRef.current.token) {
+                void postState(connectionRef.current.endpoint, connectionRef.current.token, clientIdRef.current, snapshot);
+            }
+            return snapshot;
+        },
+        [connectionsRef, nodesRef, projectId, projectLoaded, projectTitle, selectedNodeIdsRef, viewportRef],
+    );
+
+    // 委托主历史栈执行撤销，确保外部触发与顶栏 Undo / Ctrl+Z 走同一套历史记录
     const undoAgentOps = useCallback(() => {
-        if (!agentUndoSnapshot) return null;
-        if (nodesRef.current) nodesRef.current = agentUndoSnapshot.nodes;
-        if (connectionsRef.current) connectionsRef.current = agentUndoSnapshot.connections;
-        if (selectedNodeIdsRef.current) selectedNodeIdsRef.current = new Set(agentUndoSnapshot.selectedNodeIds);
-        if (viewportRef.current) viewportRef.current = agentUndoSnapshot.viewport;
-
-        setNodes(agentUndoSnapshot.nodes);
-        setConnections(agentUndoSnapshot.connections);
-        setSelectedNodeIds(new Set(agentUndoSnapshot.selectedNodeIds));
-        setSelectedConnectionId(null);
-        setViewport(agentUndoSnapshot.viewport);
-        setContextMenu(null);
-        setAgentUndoSnapshot(null);
-
-        const restored = { ...agentUndoSnapshot, projectId, title: projectTitle };
-        if (connectionRef.current.token) {
-            void postState(connectionRef.current.endpoint, connectionRef.current.token, clientIdRef.current, restored);
-        }
-        return restored;
-    }, [agentUndoSnapshot, connectionsRef, nodesRef, projectId, projectTitle, selectedNodeIdsRef, setConnections, setContextMenu, setNodes, setSelectedConnectionId, setSelectedNodeIds, setViewport, viewportRef]);
+        if (!canUndo || !undoCanvas) return null;
+        undoCanvas();
+        return {
+            projectId,
+            title: projectTitle,
+            nodes: nodesRef.current ?? [],
+            connections: connectionsRef.current ?? [],
+            selectedNodeIds: [],
+            viewport: viewportRef.current ?? { x: 0, y: 0, k: 1 },
+        };
+    }, [canUndo, connectionsRef, nodesRef, projectId, projectTitle, undoCanvas, viewportRef]);
 
     // 挂载画布上下文到 useMcpStore
     useEffect(() => {
+        if (!projectLoaded) return;
         setMcpCanvasContext({
             snapshot: agentSnapshot,
             applyOps: applyAgentOps,
             undoOps: undoAgentOps,
-            canUndo: Boolean(agentUndoSnapshot),
+            canUndo,
         });
         return () => setMcpCanvasContext(null);
-    }, [agentSnapshot, applyAgentOps, agentUndoSnapshot, setMcpCanvasContext, undoAgentOps]);
+    }, [agentSnapshot, applyAgentOps, canUndo, projectLoaded, setMcpCanvasContext, undoAgentOps]);
 
     // 处理工具调用分发
     const handleToolCall = useCallback(
@@ -190,6 +228,7 @@ export function useMcpBridge(params: McpBridgeParams) {
             const clientId = clientIdRef.current;
 
             try {
+                if (!projectLoaded) throw new Error(CANVAS_NOT_READY);
                 if (isSiteTool(name)) {
                     const result = await runSiteTool(name, input || {}, navigate, {
                         canvasSnapshot: snapshotRef.current,
@@ -223,7 +262,7 @@ export function useMcpBridge(params: McpBridgeParams) {
                 await postToolResult(endpoint, token, clientId, { requestId, error: msg });
             }
         },
-        [applyAgentOps, navigate],
+        [applyAgentOps, navigate, projectLoaded],
     );
 
     const handleToolCallRef = useRef(handleToolCall);
@@ -231,6 +270,7 @@ export function useMcpBridge(params: McpBridgeParams) {
 
     // 与本地 MCP 网关维持 WebSocket 连接
     useEffect(() => {
+        if (!projectLoaded) return;
         let disposed = false;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -305,19 +345,20 @@ export function useMcpBridge(params: McpBridgeParams) {
                 retryTimer = null;
             }
             disconnectCanvasBridge();
+            connectionRef.current = { endpoint: DEFAULT_MCP_ENDPOINT, token: "" };
             setMcpState({ connected: false, clientCount: 0 });
         };
-    }, [setMcpState]);
+    }, [projectLoaded, setMcpState]);
 
     // 画布快照变动时防抖上报到 MCP 网关
     useEffect(() => {
         const { endpoint, token } = connectionRef.current;
-        if (!token) return;
+        if (!projectLoaded || !token) return;
         const timer = setTimeout(() => {
             void postState(endpoint, token, clientIdRef.current, agentSnapshot);
         }, 250);
         return () => clearTimeout(timer);
-    }, [agentSnapshot]);
+    }, [agentSnapshot, projectLoaded]);
 
-    return { applyAgentOps };
+    return { applyAgentOps, syncSnapshotNow };
 }

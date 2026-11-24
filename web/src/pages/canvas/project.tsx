@@ -37,6 +37,7 @@ import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { useMcpBridge } from "@/pages/canvas/hooks/use-mcp-bridge";
 import { useCanvasState } from "./hooks/use-canvas-state";
 import { useCanvasHistory } from "./hooks/use-canvas-history";
+import { useCanvasProjectPersistence } from "./hooks/use-canvas-project-persistence";
 import { useViewportCulling } from "./hooks/use-viewport-culling";
 import { useStableNodeCallbacks } from "./hooks/use-stable-node-callbacks";
 import { useCanvasNodeManager } from "./hooks/use-canvas-node-manager";
@@ -49,13 +50,14 @@ import { isCanvasReferenceNode, type CanvasResourceReference } from "@/lib/canva
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
 import { audioMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@/lib/canvas/canvas-node-factory";
 import { canGroupSelectedNodes, canUngroupSelectedNodes } from "@/lib/canvas/canvas-node-geometry";
-import { getInputSummary, hasResumableVideoTask, hydrateAssistantImages, hydrateCanvasImages, isAudioFile, resetInterruptedGeneration } from "@/lib/canvas/canvas-generation-helpers";
+import { getInputSummary, hasResumableVideoTask, isAudioFile } from "@/lib/canvas/canvas-generation-helpers";
 import { getNodeDefinition, useNodeRegistryVersion } from "@/lib/canvas/node-registry";
 import { registerBuiltinNodes } from "@/components/canvas/nodes/builtin-nodes";
 import { CanvasRefreshShell } from "@/components/canvas/canvas-refresh-shell";
+import { CanvasStorageError } from "@/components/canvas/canvas-storage-error";
 import { CanvasTopBar } from "@/components/canvas/canvas-top-bar";
 import { ConnectionCreateMenu, NodeCreateMenu } from "@/components/canvas/canvas-create-menus";
-import { CanvasNodeType, type CanvasAssistantImage, type CanvasNodeData, type Position } from "@/types/canvas";
+import { CanvasNodeType, type CanvasAssistantImage, type CanvasConnection, type CanvasNodeData, type Position, type ViewportTransform } from "@/types/canvas";
 
 // Register built-in nodes in the shared registry once when the module loads.
 registerBuiltinNodes();
@@ -87,6 +89,8 @@ const CanvasSelectionBoxOverlay = memo(function CanvasSelectionBoxOverlay({ scal
 
 export default function CanvasPage() {
     const [mounted, setMounted] = useState(false);
+    const params = useParams<{ id: string }>();
+    const projectId = params.id || "";
 
     useEffect(() => {
         setMounted(true);
@@ -94,29 +98,28 @@ export default function CanvasPage() {
 
     if (!mounted) return <CanvasRefreshShell />;
 
-    return <AwesomeCanvasPage />;
+    // Key by projectId so switching /canvas/:id cleanly unmounts the old project (flushing pending saves and aborting async restores).
+    return <AwesomeCanvasPage key={projectId} projectId={projectId} />;
 }
 
-function AwesomeCanvasPage() {
+function AwesomeCanvasPage({ projectId }: { projectId: string }) {
     const { message, modal } = App.useApp();
     const { t } = useTranslation();
     // Subscribe to the registry version so plugin registration changes rerender the canvas.
     const nodeRegistryVersion = useNodeRegistryVersion((state) => state.version);
-    const params = useParams<{ id: string }>();
     const navigate = useNavigate();
     const [_searchParams] = useSearchParams();
-    const projectId = params.id || "";
     const containerRef = useRef<HTMLDivElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     const uploadTargetRef = useRef<{ nodeId?: string; position?: Position } | null>(null);
-    const viewportSaveTimerRef = useRef<number | undefined>(undefined);
-    const projectSaveTimerRef = useRef<number | undefined>(undefined);
     const nodeDraggingRef = useRef(false);
+    const syncMcpSnapshotRef = useRef<((override?: { nodes: CanvasNodeData[]; connections: CanvasConnection[]; selectedNodeIds?: string[]; viewport?: ViewportTransform }) => void) | null>(null);
 
     const effectiveConfig = useEffectiveConfig();
     const addAsset = useAssetStore((state) => state.addAsset);
     const cleanupAssetImages = useAssetStore((state) => state.cleanupImages);
     const hydrated = useCanvasStore((state) => state.hydrated);
+    const hydrationError = useCanvasStore((state) => state.hydrationError);
     const createProject = useCanvasStore((state) => state.createProject);
     const openProject = useCanvasStore((state) => state.openProject);
     const updateProject = useCanvasStore((state) => state.updateProject);
@@ -225,6 +228,7 @@ function AwesomeCanvasPage() {
         undo: undoCanvas,
         redo: redoCanvas,
         initializeHistory,
+        commitAtomicChange,
         historyRef,
         lastHistoryRef,
         // Used in useEffect at line 316
@@ -240,6 +244,14 @@ function AwesomeCanvasPage() {
         showImageInfo,
         setters,
         refs,
+        onHistoryApplied: (entry) => {
+            syncMcpSnapshotRef.current?.({
+                nodes: entry.nodes,
+                connections: entry.connections,
+                selectedNodeIds: [],
+                ...(entry.viewport ? { viewport: entry.viewport } : {}),
+            });
+        },
     });
 
     const cleanupCanvasFiles = useCallback(
@@ -265,39 +277,37 @@ function AwesomeCanvasPage() {
         message,
         t,
     });
-    useEffect(() => {
-        if (!hydrated) return;
-        setProjectLoaded(false);
-        const project = openProject(projectId);
-        if (!project) {
-            navigate("/canvas", { replace: true });
-            return;
-        }
+    const handleMissingProject = useCallback(() => {
+        navigate("/canvas", { replace: true });
+    }, [navigate]);
 
-        const restore = async () => {
-            const restoredNodes = await hydrateCanvasImages(resetInterruptedGeneration(project.nodes));
-            const restoredSessions = await hydrateAssistantImages(project.chatSessions || []);
-            setNodes(restoredNodes);
-            setConnections(project.connections);
-            setChatSessions(restoredSessions);
-            setActiveChatId(project.activeChatId || null);
-            setBackgroundMode(project.backgroundMode);
-            setShowImageInfo(project.showImageInfo || false);
-            setViewport(project.viewport);
-            initializeHistory({
-                nodes: restoredNodes,
-                connections: project.connections,
-                chatSessions: restoredSessions,
-                activeChatId: project.activeChatId || null,
-                backgroundMode: project.backgroundMode,
-                showImageInfo: project.showImageInfo || false,
-            });
-            setProjectLoaded(true);
-        };
-        void restore();
-        // Zustand setters are stable, initializeHistory runs once
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [hydrated, navigate, openProject, projectId]);
+    useCanvasProjectPersistence({
+        projectId,
+        hydrated,
+        projectLoaded,
+        openProject,
+        updateProject,
+        onMissingProject: handleMissingProject,
+        latestProjectDataRef,
+        viewportRef,
+        historyPausedRef,
+        nodes,
+        connections,
+        chatSessions,
+        activeChatId,
+        backgroundMode,
+        showImageInfo,
+        viewport,
+        setNodes,
+        setConnections,
+        setChatSessions,
+        setActiveChatId,
+        setBackgroundMode,
+        setShowImageInfo,
+        setViewport,
+        setProjectLoaded,
+        initializeHistory,
+    });
 
     useEffect(() => {
         if (!projectLoaded) return;
@@ -307,39 +317,8 @@ function AwesomeCanvasPage() {
     }, [projectLoaded]);
 
     useEffect(() => {
-        if (!projectLoaded || historyPausedRef.current) return;
-        clearTimeout(projectSaveTimerRef.current);
-        projectSaveTimerRef.current = window.setTimeout(() => {
-            projectSaveTimerRef.current = undefined;
-            updateProject(projectId, latestProjectDataRef.current);
-        }, 300);
-    }, [activeChatId, backgroundMode, chatSessions, connections, historyPausedRef, nodes, projectId, projectLoaded, showImageInfo, updateProject]);
-
-    // 页面卸载或切换工程时，立即落盘未完成的待写状态
-    useEffect(() => {
-        return () => {
-            clearTimeout(projectSaveTimerRef.current);
-            if (projectSaveTimerRef.current !== undefined && projectLoaded) {
-                updateProject(projectId, latestProjectDataRef.current);
-            }
-        };
-    }, [projectId, projectLoaded, updateProject]);
-
-    useEffect(() => {
         if (!dialogNodeId) setNodeImageSettingsOpen(false);
     }, [dialogNodeId, setNodeImageSettingsOpen]);
-
-    useEffect(() => {
-        if (!projectLoaded) return;
-        clearTimeout(viewportSaveTimerRef.current);
-        viewportSaveTimerRef.current = window.setTimeout(() => {
-            updateProject(projectId, { viewport: viewportRef.current });
-            viewportSaveTimerRef.current = undefined;
-        }, 500);
-        return () => {
-            clearTimeout(viewportSaveTimerRef.current);
-        };
-    }, [projectId, projectLoaded, updateProject, viewport, viewportRef]);
 
     const { screenToCanvas, getCanvasCenter, resetViewport, focusNode, setZoomScale } = useCanvasCore({
         nodesRef,
@@ -441,8 +420,9 @@ function AwesomeCanvasPage() {
         message,
         t,
     });
-    useMcpBridge({
+    const { syncSnapshotNow } = useMcpBridge({
         projectId,
+        projectLoaded,
         title: currentProject?.title,
         nodes,
         connections,
@@ -454,6 +434,9 @@ function AwesomeCanvasPage() {
         viewportRef,
         historyPausedRef,
         generateNodeRef,
+        commitHistoryChange: commitAtomicChange,
+        undoCanvas,
+        canUndo: historyState.canUndo,
         setNodes,
         setConnections,
         setSelectedNodeIds,
@@ -461,6 +444,7 @@ function AwesomeCanvasPage() {
         setViewport,
         setContextMenu,
     });
+    syncMcpSnapshotRef.current = syncSnapshotNow;
 
     const {
         createNode,
@@ -1055,6 +1039,7 @@ function AwesomeCanvasPage() {
         [configInputsById, confirmStopGeneration, handleConfigNodeChange, handleGenerateNode, nodesRef, runningNodeId, setDialogNodeId],
     );
 
+    if (hydrationError) return <CanvasStorageError />;
     if (!projectLoaded) return <CanvasRefreshShell />;
 
     return (

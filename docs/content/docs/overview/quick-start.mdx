@@ -29,19 +29,19 @@ docker build -t infinite-canvas .
 docker run --rm -p 3000:3000 infinite-canvas
 ```
 
-## Control Canvas with OMP / Claude Code CLI (MCP)
+## Control Canvas with OMP / Antigravity (MCP)
 
-Awesome Canvas exclusively supports controlling the awesome canvas via standard MCP with **OMP** and **Claude Code CLI**:
+Awesome Canvas exclusively supports controlling the awesome canvas via standard MCP with **OMP** and **Antigravity**:
 
 1. Start the local MCP gateway:
 ```bash
 cd canvas-mcp
 npm install && npm run build && npm start
 ```
-2. Register the stdio server in Claude Code CLI or OMP (command: `node`, args: `["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]`).
-3. Keep your canvas project open in the browser and prompt your agent in the terminal to inspect, build, connect, and generate on the canvas.
+2. Register the stdio server in Antigravity (`agy mcp add awesome-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core` or `~/.gemini/config/mcp_config.json`) or OMP (command: `node`, args: `["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]`).
+3. Keep your canvas project open in the browser and prompt your agent to inspect, build, connect, and generate on the canvas.
 
-Read the full guide: [External Agent Access (OMP / Claude Code CLI)](./mcp-omp-claude-code).
+Read the full guide: [External Agent Access (OMP / Antigravity)](./mcp-omp-antigravity).
 
 ## First-time setup
 

@@ -332,6 +332,8 @@ export default {
         importFailed: "导入失败，请选择有效的画布压缩包",
         opening: "正在打开画布...",
         loading: "正在加载画布...",
+        storageLoadFailed: "无法从浏览器存储加载画布工程。",
+        retryStorageLoad: "重新加载",
         exportSelected: "导出选中",
         deleteSelected: "删除选中",
         deleteAll: "删除全部",
@@ -857,7 +859,7 @@ export default {
         },
         agent: {
             title: "画布智能体与 MCP 网关",
-            description: "通过全双工 WebSocket 与本地常驻网关直连，支持 DSH、Claude Code、OMP 等外部智能体直接操控画布并触发生成流。",
+            description: "通过全双工 WebSocket 与本地常驻网关直连，支持 DSH、Antigravity、OMP 等外部智能体直接操控画布并触发生成流。",
             gatewayStatus: "网关状态",
             online: "已就绪（端口 17371）",
             offline: "未在线",

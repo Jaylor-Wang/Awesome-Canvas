@@ -54,6 +54,27 @@ test("generation flow attaches role metadata to connections when references are 
     assert.equal(styleConn?.metadata?.role, "style");
 });
 
+test("video generation flow orders first_frame before last_frame and defaults videoMode to frames", () => {
+    const ops = opsOf("canvas_create_generation_flow", {
+        mode: "video",
+        prompt: "Camera pans from start frame to end frame",
+        references: [
+            { nodeId: "img-end", role: "last_frame" },
+            { nodeId: "img-start", role: "first_frame" },
+        ],
+    });
+    const config = ops.find((op) => op.type === "add_node" && op.nodeType === "config");
+    assert.ok(config);
+    assert.equal(config.metadata.videoMode, "frames");
+    const promptText = String(config.metadata.prompt);
+    assert.ok(promptText.indexOf("@[node:img-start]") < promptText.indexOf("@[node:img-end]"));
+
+    const startConn = ops.find((op) => op.type === "connect_nodes" && op.fromNodeId === "img-start" && op.toNodeId === config.id);
+    const endConn = ops.find((op) => op.type === "connect_nodes" && op.fromNodeId === "img-end" && op.toNodeId === config.id);
+    assert.equal(startConn?.metadata?.role, "first_frame");
+    assert.equal(endConn?.metadata?.role, "last_frame");
+});
+
 test("anchor placement computes correct coordinates based on anchor node", () => {
     const sampleState: CanvasSnapshot = {
         projectId: "proj-1",

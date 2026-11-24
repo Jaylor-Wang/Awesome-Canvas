@@ -66,7 +66,7 @@ export function buildCanvasToolRequest(name: ToolName, input: Record<string, unk
     }
     if (name === "canvas_delete_nodes") return applyOps([{ type: "delete_node", ids: (input as { ids: string[] }).ids }]);
     if (name === "canvas_connect_nodes") {
-        const data = input as { connections: Array<{ fromNodeId: string; toNodeId: string }> };
+        const data = input as { connections: Array<{ fromNodeId: string; toNodeId: string; metadata?: Record<string, unknown> }> };
         return applyOps(data.connections.map((connection) => ({ type: "connect_nodes", ...connection })));
     }
     if (name === "canvas_select_nodes") return applyOps([{ type: "select_nodes", ids: (input as { ids: string[] }).ids }]);
@@ -176,6 +176,14 @@ type NormalizedReference = {
     role: "general" | "character" | "style" | "first_frame" | "last_frame";
 };
 
+const REFERENCE_ROLE_ORDER: Record<NormalizedReference["role"], number> = {
+    first_frame: 0,
+    last_frame: 1,
+    character: 2,
+    style: 3,
+    general: 4,
+};
+
 /** 创建包含提示词、配置节点和多模态角色连线的生成流程。 */
 function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot | null) {
     const mode = generationMode(input.mode);
@@ -215,8 +223,11 @@ function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot
             }
         }
     }
-    const normalizedRefs = Array.from(refMap.values());
+    // Stable role ordering ensures first_frame precedes last_frame even when supplied in reverse order.
+    const normalizedRefs = Array.from(refMap.values()).sort((a, b) => REFERENCE_ROLE_ORDER[a.role] - REFERENCE_ROLE_ORDER[b.role]);
     const referenceNodeIds = normalizedRefs.map((r) => r.nodeId);
+    const hasExplicitFrameRoles = normalizedRefs.some((r) => r.role === "first_frame" || r.role === "last_frame");
+    const effectiveVideoMode = input.videoMode ?? (mode === "video" && hasExplicitFrameRoles ? "frames" : undefined);
 
     // 当提示词仅 @-mention 了引用的节点时，直接复用它们，不重复创建纯引用占位文本节点
     const mentionedIds = [...prompt.matchAll(/@\[node:([\w-]+)\]/g)].map((match) => match[1]).filter((id): id is string => typeof id === "string");
@@ -230,7 +241,7 @@ function generationFlowOps(input: Record<string, unknown>, state: CanvasSnapshot
 
     return [
         ...(shouldCreateTextNode && !reuseReferences ? [textNodeOp({ id: effectivePromptId, text: prompt, title: String(input.title || "提示词") }, x, y)] : []),
-        configNodeOp(configId, { ...input, prompt: tokens.join("\n") }, configX, y),
+        configNodeOp(configId, { ...input, videoMode: effectiveVideoMode, prompt: tokens.join("\n") }, configX, y),
         ...(reuseReferences ? [] : [{ type: "connect_nodes", fromNodeId: effectivePromptId, toNodeId: configId }]),
         ...normalizedRefs.map((ref) => ({
             type: "connect_nodes",

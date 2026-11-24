@@ -29,7 +29,7 @@ export type CanvasSnapshotSummary = {
 /** 压缩画布快照，避免向 Agent 返回过长的节点内容和 Base64 图片；支持类型投影与轻量 summary。 */
 export function compactCanvasState(state: CanvasSnapshot | null, query?: CanvasStateQuery) {
     if (!state) {
-        throw new Error("[NO_CANVAS] 当前没有已连接画布。请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启。然后在 OMP 或 Claude Code CLI 重试。");
+        throw new Error("[NO_CANVAS] 当前没有已连接画布。请先在浏览器打开 http://localhost:3000 并进入一个画布工程，保持页面开启。然后在 OMP 或 Antigravity 中重试。");
     }
 
     const allNodes = state.nodes || [];

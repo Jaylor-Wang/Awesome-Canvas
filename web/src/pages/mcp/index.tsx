@@ -19,7 +19,9 @@ const OMP_CONFIG_SNIPPET = `{
   }
 }`;
 
-const CLAUDE_CODE_SNIPPET = `claude mcp add --scope user --transport stdio awesome-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core`;
+const ANTIGRAVITY_CLI_SNIPPET = `agy mcp add awesome-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core`;
+
+const ANTIGRAVITY_CONFIG_SNIPPET = OMP_CONFIG_SNIPPET;
 
 const GATEWAY_START_SNIPPET = `cd canvas-mcp && npm start`;
 
@@ -101,7 +103,7 @@ export default function McpDocsPage() {
     const copyText = useCopyText();
     const connected = useMcpStore((state) => state.connected);
     const clientCount = useMcpStore((state) => state.clientCount);
-    const [selectedClient, setSelectedClient] = useState<"omp" | "claude">("omp");
+    const [selectedClient, setSelectedClient] = useState<"omp" | "antigravity">("omp");
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const [gatewayStatus, setGatewayStatus] = useState<{
         online: boolean;
@@ -258,7 +260,7 @@ export default function McpDocsPage() {
                                 buttonStyle="solid"
                                 options={[
                                     { label: "OMP", value: "omp" },
-                                    { label: "Claude Code", value: "claude" },
+                                    { label: "Antigravity", value: "antigravity" },
                                 ]}
                             />
                         </div>
@@ -276,17 +278,42 @@ export default function McpDocsPage() {
                                 </pre>
                             </>
                         ) : (
-                            <>
-                                <div className="mb-2 flex items-center justify-between">
-                                    <span className="text-xs text-stone-500 dark:text-stone-400">{isZh ? "在系统终端执行命令行一键注册：" : "Execute in terminal to register server:"}</span>
-                                    <Button size="small" type="text" icon={copiedKey === "claude" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />} onClick={() => handleCopy("claude", CLAUDE_CODE_SNIPPET)}>
-                                        {isZh ? "复制命令" : "Copy"}
-                                    </Button>
+                            <div className="space-y-3">
+                                <div>
+                                    <div className="mb-2 flex items-center justify-between">
+                                        <span className="text-xs text-stone-500 dark:text-stone-400">{isZh ? "终端一键注册（自动写入 ~/.gemini/config/mcp_config.json）：" : "Run in terminal to register (writes ~/.gemini/config/mcp_config.json):"}</span>
+                                        <Button
+                                            size="small"
+                                            type="text"
+                                            icon={copiedKey === "antigravity-cli" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                                            onClick={() => handleCopy("antigravity-cli", ANTIGRAVITY_CLI_SNIPPET)}
+                                        >
+                                            {isZh ? "复制命令" : "Copy"}
+                                        </Button>
+                                    </div>
+                                    <pre className="overflow-x-auto rounded bg-stone-900 p-3 font-mono text-xs text-stone-200">
+                                        <code>{ANTIGRAVITY_CLI_SNIPPET}</code>
+                                    </pre>
                                 </div>
-                                <pre className="max-h-48 overflow-x-auto rounded bg-stone-900 p-3 font-mono text-xs text-stone-200">
-                                    <code>{CLAUDE_CODE_SNIPPET}</code>
-                                </pre>
-                            </>
+                                <div>
+                                    <div className="mb-2 flex items-center justify-between">
+                                        <span className="text-xs text-stone-500 dark:text-stone-400">
+                                            {isZh ? "或手动写入 ~/.gemini/config/mcp_config.json（CLI / IDE / App 通用）：" : "Or add manually to ~/.gemini/config/mcp_config.json (CLI / IDE / App):"}
+                                        </span>
+                                        <Button
+                                            size="small"
+                                            type="text"
+                                            icon={copiedKey === "antigravity-json" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
+                                            onClick={() => handleCopy("antigravity-json", ANTIGRAVITY_CONFIG_SNIPPET)}
+                                        >
+                                            {isZh ? "复制配置" : "Copy"}
+                                        </Button>
+                                    </div>
+                                    <pre className="max-h-44 overflow-x-auto rounded bg-stone-900 p-3 font-mono text-xs text-stone-200">
+                                        <code>{ANTIGRAVITY_CONFIG_SNIPPET}</code>
+                                    </pre>
+                                </div>
+                            </div>
                         )}
                     </Card>
                 </div>
@@ -299,7 +326,7 @@ export default function McpDocsPage() {
                             <h3 className="font-medium">{isZh ? "目标客户端专注" : "Dedicated Agent Support"}</h3>
                         </div>
                         <p className="text-xs leading-relaxed text-stone-500 dark:text-stone-400">
-                            {isZh ? "专注 OMP 与 Claude Code CLI 两大专业终端智能体，去除冗余私有插件，统一走标准 Model Context Protocol。" : "Optimized specifically for OMP and Claude Code CLI over standard Model Context Protocol."}
+                            {isZh ? "专注 OMP 与 Antigravity 两大专业智能体，去除冗余私有插件，统一走标准 Model Context Protocol。" : "Optimized specifically for OMP and Antigravity over standard Model Context Protocol."}
                         </p>
                     </div>
 

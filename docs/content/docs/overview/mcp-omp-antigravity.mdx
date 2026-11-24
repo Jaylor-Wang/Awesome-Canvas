@@ -1,13 +1,13 @@
 ---
-title: External Agent Access (OMP / Claude Code CLI)
-description: Control Awesome Canvas using OMP or Claude Code CLI via standard MCP
+title: External Agent Access (OMP / Antigravity)
+description: Control Awesome Canvas using OMP or Antigravity via standard MCP
 ---
 
-# External Agent Access (OMP / Claude Code CLI)
+# External Agent Access (OMP / Antigravity)
 
 Awesome Canvas exposes atomic canvas tools and real-time resources to external AI agents via the standard **Model Context Protocol (MCP)**.
 
-This project exclusively supports and optimizes for two professional CLI agents: **OMP (Open Agent Platform)** and **Claude Code CLI**. There is no need to open cluttered chat panels inside the canvas; control and orchestrate the awesome canvas directly inside your primary terminal workflow.
+This project exclusively supports and optimizes for two professional agents: **OMP (Open Agent Platform)** and **Antigravity (CLI / IDE / App)**. There is no need to open cluttered chat panels inside the canvas; control and orchestrate the awesome canvas directly inside your primary agent workflow.
 
 ---
 
@@ -56,20 +56,36 @@ mcp:
         - "--core"
 ```
 
-#### Option B: Configure Claude Code CLI
-Add the server via Claude CLI command:
+#### Option B: Configure Antigravity (CLI / IDE / App)
+Register the server via the Antigravity CLI (`agy`) command (automatically updates `~/.gemini/config/mcp_config.json`):
 ```bash
-claude mcp add --scope user --transport stdio awesome-canvas -- node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
+agy mcp add awesome-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core
 ```
 
-Verify connection:
-```bash
-claude mcp list
+Or add it directly to `~/.gemini/config/mcp_config.json` (or workspace `.agents/mcp_config.json`):
+```json
+{
+  "mcpServers": {
+    "awesome-canvas": {
+      "command": "node",
+      "args": [
+        "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js",
+        "mcp",
+        "--core"
+      ]
+    }
+  }
+}
 ```
-If `awesome-canvas` shows as connected, setup is complete.
+
+Verify registration:
+```bash
+agy mcp list
+```
+You can also type `/mcp` inside `agy` to inspect live server status. If `awesome-canvas` is listed and connected, setup is complete.
 
 ### Step 4: Run Your First Prompt
-In your OMP or Claude Code CLI terminal, simply ask:
+In your OMP or Antigravity session, simply ask:
 ```text
 Create a text node titled "Hello" with content "Awesome Canvas MCP Connected" on the current canvas
 ```
@@ -108,7 +124,7 @@ The agent will execute `canvas_apply_ops` and generate the node instantly on you
 | Tool returns `[NO_CANVAS]` | Browser is not open, or on the home page without an active canvas | Open `http://localhost:3000`, enter a project, keep the tab active |
 | MCP server fails to start | Outdated global npx cache or wrong path | Use absolute path: `node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core` |
 | OMP cannot find server | `mcp.enableProjectConfig: false` in `~/.omp/agent/config.yml` | Add server to global user config instead of repo-level configs |
-| Claude Code lists tools but times out | Stdio MCP launched, but background gateway is off | Run `npm start` in `canvas-mcp` (must listen on port 17371) |
+| Antigravity lists tools but times out | Stdio MCP launched, but background gateway is off | Run `npm start` in `canvas-mcp` (must listen on port 17371) |
 | Duplicate nodes created | Agent called individual `canvas_create_*` multiple times | Prompt the agent to use a single `canvas_apply_ops` batch call |
 
 ---

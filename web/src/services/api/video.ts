@@ -8,7 +8,7 @@ import { getMediaBlob, resolveMediaUrl, uploadMediaFile, type UploadedFile } fro
 import { imageToDataUrl } from "@/services/image-storage";
 import { boolConfig, buildApiUrl, modelOptionName, resolveModelRequestConfig, resolveModelScript, withLocalProxy, type AiConfig } from "@/stores/use-config-store";
 import { runModelPlugin } from "./model-plugin";
-import type { ReferenceImage } from "@/types/image";
+import type { ReferenceImage, ReferenceImageRole } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 
 type VideoResponse = { id: string; status?: string; error?: { message?: string }; url?: string; result_url?: string; video_url?: string; content?: { video_url?: string; url?: string } | null };
@@ -93,16 +93,20 @@ export async function pollVideoGenerationTask(config: AiConfig, task: VideoGener
 async function createPluginVideoTask(config: AiConfig, model: string, script: string, prompt: string, references: ReferenceImage[], options?: VideoMediaOptions): Promise<VideoGenerationTask> {
     if (!config.baseUrl.trim()) throw new Error(apiText("baseUrlRequired"));
     if (!config.apiKey.trim()) throw new Error(apiText("apiKeyRequired"));
-    const refs = await Promise.all(references.map((image) => imageToDataUrl(image)));
+    const resolvedImages = await Promise.all(references.map(async (image) => ({ role: image.role, dataUrl: await imageToDataUrl(image) })));
     const videos = await Promise.all((options?.videos || []).map((video) => referenceMediaToFile(video, "ref.mp4", "invalidReferenceVideo", options)));
     const audios = await Promise.all((options?.audios || []).map((audio) => referenceMediaToFile(audio, "ref.mp3", "invalidReferenceAudio", options)));
+    const mode = resolveVideoMode(config.videoMode, resolvedImages);
+    const { first, last } = mode === "frames" ? resolveVideoFrameImages(resolvedImages) : {};
+    // Retain the empty first slot for a last-frame-only request. Both arrays use the same slots.
+    const slots = mode === "reference" ? resolvedImages : last ? [first, last] : first ? [first] : [];
     const result = videoPluginResult(
         await runModelPlugin({
             capability: "video",
             script,
             config,
             prompt,
-            images: refs,
+            images: slots.map((item) => item?.dataUrl ?? ""),
             videos,
             audios,
             params: {
@@ -112,7 +116,10 @@ async function createPluginVideoTask(config: AiConfig, model: string, script: st
                 ratio: videoAspectRatio(config.size),
                 generateAudio: boolConfig(config.videoGenerateAudio, true),
                 watermark: boolConfig(config.videoWatermark, false),
-                mode: resolveVideoMode(config.videoMode, refs.length),
+                mode,
+                ...(first ? { firstFrame: first.dataUrl } : {}),
+                ...(last ? { lastFrame: last.dataUrl } : {}),
+                imageRoles: slots.map((item) => (item ? (item.role ?? "general") : null)),
             },
             signal: options?.signal,
         }),
@@ -146,11 +153,21 @@ export async function storeGeneratedVideo(result: VideoGenerationResult): Promis
     throw new Error(apiText("noPlayableVideo"));
 }
 
+/** Maps reference images to first/last video frame slots while honoring explicit MCP roles over positional order. */
+export function resolveVideoFrameImages<T extends { role?: ReferenceImageRole }>(references: T[]): { first?: T; last?: T } {
+    const explicitFirst = references.find((item) => item.role === "first_frame");
+    const explicitLast = references.find((item) => item.role === "last_frame");
+    const rest = references.filter((item) => item.role !== "first_frame" && item.role !== "last_frame");
+    const first = explicitFirst ?? rest.shift();
+    const last = explicitLast ?? rest.shift();
+    return { first, last };
+}
+
 async function createOpenAIVideoTask(config: AiConfig, model: string, prompt: string, references: ReferenceImage[], options?: VideoMediaOptions): Promise<VideoGenerationTask> {
-    const images = await Promise.all(references.map(async (image) => dataUrlToFile({ ...image, dataUrl: await imageToDataUrl(image) })));
+    const images = await Promise.all(references.map(async (image) => ({ role: image.role, file: dataUrlToFile({ ...image, dataUrl: await imageToDataUrl(image) }) })));
     const videos = await Promise.all((options?.videos || []).map((video) => referenceMediaToFile(video, "ref.mp4", "invalidReferenceVideo", options)));
     const audios = await Promise.all((options?.audios || []).map((audio) => referenceMediaToFile(audio, "ref.mp3", "invalidReferenceAudio", options)));
-    const mode = resolveVideoMode(config.videoMode, images.length);
+    const mode = resolveVideoMode(config.videoMode, images);
     const body = new FormData();
     body.append("model", modelOptionName(model));
     body.append("prompt", prompt);
@@ -161,10 +178,11 @@ async function createOpenAIVideoTask(config: AiConfig, model: string, prompt: st
     body.append("watermark", String(boolConfig(config.videoWatermark, false)));
     body.append("mode", mode);
     if (mode === "frames") {
-        if (images[0]) body.append("first_frame", images[0], "first.png");
-        if (images[1]) body.append("last_frame", images[1], "last.png");
+        const { first, last } = resolveVideoFrameImages(images);
+        if (first) body.append("first_frame", first.file, "first.png");
+        if (last) body.append("last_frame", last.file, "last.png");
     } else {
-        images.forEach((file) => body.append("image[]", file, "ref.png"));
+        images.forEach(({ file }) => body.append("image[]", file, "ref.png"));
     }
     videos.forEach((file) => body.append("video[]", file));
     audios.forEach((file) => body.append("audio[]", file));
@@ -206,30 +224,40 @@ async function videoResultFromUrl(url: string, options?: RequestOptions): Promis
 }
 
 async function createGeminiVideoTask(config: AiConfig, model: string, prompt: string, references: ReferenceImage[], options?: VideoMediaOptions): Promise<VideoGenerationTask> {
-    const images = await Promise.all(references.map((image) => imageToDataUrl(image)));
+    const images = await Promise.all(references.map(async (image) => ({ role: image.role, dataUrl: await imageToDataUrl(image) })));
     const videos = await Promise.all((options?.videos || []).map((video) => referenceMediaToFile(video, "ref.mp4", "invalidReferenceVideo", options)));
     const audios = await Promise.all((options?.audios || []).map((audio) => referenceMediaToFile(audio, "ref.mp3", "invalidReferenceAudio", options)));
-    const mode = resolveVideoMode(config.videoMode, images.length);
+    const mode = resolveVideoMode(config.videoMode, images);
     const instance: Record<string, unknown> = { prompt };
     if (mode === "frames") {
-        if (images[0]) instance.image = parseDataUrlInline(images[0]);
-        if (images[1]) instance.lastFrame = parseDataUrlInline(images[1]);
+        const { first, last } = resolveVideoFrameImages(images);
+        if (first) instance.image = parseDataUrlInline(first.dataUrl);
+        if (last) instance.lastFrame = parseDataUrlInline(last.dataUrl);
     } else {
-        instance.referenceImages = images.map((dataUrl) => ({ image: parseDataUrlInline(dataUrl), referenceType: "asset" }));
+        instance.referenceImages = images.map(({ dataUrl }) => ({ image: parseDataUrlInline(dataUrl), referenceType: "asset" }));
     }
     if (videos[0]) instance.video = await fileToGeminiInline(videos[0]);
     if (audios[0]) instance.audio = await fileToGeminiInline(audios[0]);
     try {
-        const created = unwrapEnvelope((await axios.post<ApiEnvelope<GeminiVideoOperation>>(geminiVideoUrl(config, model, "predictLongRunning"), {
-            instances: [instance],
-            parameters: {
-                aspectRatio: videoAspectRatio(config.size),
-                durationSeconds: Number(normalizeVideoSeconds(config.videoSeconds)) || 8,
-                resolution: normalizeVideoResolution(config.vquality),
-                generateAudio: boolConfig(config.videoGenerateAudio, true),
-                addWatermark: boolConfig(config.videoWatermark, false),
-            },
-        }, { headers: geminiVideoHeaders(config), signal: options?.signal })).data, apiText("noVideoTask"));
+        const created = unwrapEnvelope(
+            (
+                await axios.post<ApiEnvelope<GeminiVideoOperation>>(
+                    geminiVideoUrl(config, model, "predictLongRunning"),
+                    {
+                        instances: [instance],
+                        parameters: {
+                            aspectRatio: videoAspectRatio(config.size),
+                            durationSeconds: Number(normalizeVideoSeconds(config.videoSeconds)) || 8,
+                            resolution: normalizeVideoResolution(config.vquality),
+                            generateAudio: boolConfig(config.videoGenerateAudio, true),
+                            addWatermark: boolConfig(config.videoWatermark, false),
+                        },
+                    },
+                    { headers: geminiVideoHeaders(config), signal: options?.signal },
+                )
+            ).data,
+            apiText("noVideoTask"),
+        );
         if (!created.name) throw new Error(apiText("noVideoTaskId"));
         return { id: created.name, provider: "gemini", model };
     } catch (error) {
@@ -309,9 +337,13 @@ function normalizeVideoSeconds(value: string) {
     return clampVideoSeconds(value);
 }
 
-function resolveVideoMode(mode: string | undefined, imageCount: number) {
-    if (mode === "reference" || imageCount > 2) return "reference";
-    return "frames";
+export function resolveVideoMode(mode: string | undefined, references: Array<{ role?: ReferenceImageRole }> | number): "frames" | "reference" {
+    if (mode === "reference") return "reference";
+    if (typeof references === "number") return references > 2 ? "reference" : "frames";
+    if (references.some((item) => item.role === "first_frame" || item.role === "last_frame")) {
+        return "frames";
+    }
+    return references.length > 2 ? "reference" : "frames";
 }
 
 function normalizeVideoSize(value: string, resolution?: string) {
@@ -363,17 +395,8 @@ function readApiErrorMessage(value: unknown): string {
     if (typeof value !== "object") return "";
     const payload = value as { msg?: unknown; message?: unknown; error?: unknown; detail?: unknown };
     // error may be a string or an object containing a message.
-    const errorMsg =
-        typeof payload.error === "string"
-            ? payload.error
-            : (payload.error as { message?: unknown })?.message;
-    return (
-        readApiErrorMessage(payload.msg) ||
-        readApiErrorMessage(payload.message) ||
-        readApiErrorMessage(errorMsg) ||
-        readApiErrorMessage(payload.detail) ||
-        ""
-    );
+    const errorMsg = typeof payload.error === "string" ? payload.error : (payload.error as { message?: unknown })?.message;
+    return readApiErrorMessage(payload.msg) || readApiErrorMessage(payload.message) || readApiErrorMessage(errorMsg) || readApiErrorMessage(payload.detail) || "";
 }
 
 function readAxiosError(error: unknown, fallback: string) {

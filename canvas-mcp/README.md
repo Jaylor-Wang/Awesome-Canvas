@@ -2,7 +2,7 @@
 
 Awesome Canvas 内置标准 **Model Context Protocol (MCP)** 服务端与轻量化 WebSocket 通信网关。
 
-通过本地 stdio MCP 协议，外部命令行智能体（专属支持 **OMP** 与 **Claude Code CLI**）可直接、高效、低延迟地操作与编排浏览器中的极限画布。
+通过本地 stdio MCP 协议，外部命令行智能体（专属支持 **OMP** 与 **Antigravity**）可直接、高效、低延迟地操作与编排浏览器中的极限画布。
 
 前端网页通过全双工 WebSocket 网关（`/canvas-bridge`）直连，工具调用端到端往返耗时低至毫秒级（约 2~10ms），并提供完整的前端 Undo/Redo 安全撤销保障。
 
@@ -11,7 +11,7 @@ Awesome Canvas 内置标准 **Model Context Protocol (MCP)** 服务端与轻量�
 ## 一、架构概览
 
 ```
-[OMP / Claude Code CLI]
+[OMP / Antigravity]
         │
    (stdio MCP)
         ▼
@@ -50,7 +50,7 @@ npm run debug
 
 ---
 
-## 三、外部 Agent 接入配置（专属支持 OMP 与 Claude Code CLI）
+## 三、外部 Agent 接入配置（专属支持 OMP 与 Antigravity）
 
 外部 Agent 推荐始终使用 `--core` 精简核心工具集（10 个高频原子操作），并配合标准 MCP Resources 读取画布，避免模型上下文臃肿。
 
@@ -58,17 +58,35 @@ npm run debug
 - Windows: `E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js`
 - 对应调用命令：`node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core`
 
-### 1. Claude Code CLI
-在终端执行一行命令添加用户级全局 MCP：
+### 1. Antigravity（CLI / IDE / App）
+在终端执行一行命令注册全局 MCP（会自动写入 `~/.gemini/config/mcp_config.json`）：
 
 ```bash
-claude mcp add --scope user --transport stdio awesome-canvas -- node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
+agy mcp add awesome-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js" mcp --core
+```
+
+或手动编辑全局配置文件 `~/.gemini/config/mcp_config.json`（工作区级为 `.agents/mcp_config.json`）：
+
+```json
+{
+  "mcpServers": {
+    "awesome-canvas": {
+      "command": "node",
+      "args": [
+        "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js",
+        "mcp",
+        "--core"
+      ]
+    }
+  }
+}
 ```
 
 查看连接状态：
 ```bash
-claude mcp list
+agy mcp list
 ```
+（或在 `agy` 交互界面中输入 `/mcp` 查看实时状态。）
 
 ### 2. OMP (Open Agent Platform)
 由于 OMP 用户配置（`~/.omp/agent/config.yml`）默认通常将 `mcp.enableProjectConfig` 设为 `false`，请直接在 OMP 用户级全局配置文件中添加：

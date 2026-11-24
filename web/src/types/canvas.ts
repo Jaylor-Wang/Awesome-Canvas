@@ -97,10 +97,17 @@ export type CanvasNodeData = {
     metadata?: CanvasNodeMetadata;
 };
 
+export type CanvasConnectionRole = "general" | "character" | "style" | "first_frame" | "last_frame";
+
+export type CanvasConnectionMetadata = {
+    role?: CanvasConnectionRole;
+};
+
 export type CanvasConnection = {
     id: string;
     fromNodeId: string;
     toNodeId: string;
+    metadata?: CanvasConnectionMetadata;
 };
 
 export type CanvasAssistantReference = {

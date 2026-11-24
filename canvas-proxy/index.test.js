@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 
-import { assertSafeTarget, createProxyServer } from "./index.js";
+import { assertSafeTarget, createProxyServer, requestWithSafeRedirects, resolveSafeTarget } from "./index.js";
 
 async function listenServer(server) {
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -106,4 +108,144 @@ test("proxy enforces origin allowlist, optional token, SSRF protection, and body
     });
     assert.equal(forwarded.status, 200);
     assert.deepEqual(await forwarded.json(), { method: "POST", path: "/echo", body: "hello" });
+});
+
+test("requestWithSafeRedirects pins validated DNS address and blocks redirect to loopback", async () => {
+    const resolved = await resolveSafeTarget("https://public.example/start", {
+        lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    });
+    assert.equal(resolved.address, "93.184.216.34");
+    assert.equal(resolved.family, 4);
+
+    let lookupCalls = 0;
+    const rebindingLookup = async (hostname) => {
+        lookupCalls += 1;
+        if (lookupCalls === 1 && hostname === "rebind.example") {
+            return [{ address: "93.184.216.34", family: 4 }];
+        }
+        return [{ address: "127.0.0.1", family: 4 }];
+    };
+
+    const transportCalls = [];
+    const fakeRequest = (options, onResponse) => {
+        transportCalls.push(options);
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {
+            // Prove the custom lookup bound to the transport always returns the pinned IP without re-invoking DNS.
+            options.lookup(options.hostname, { all: false }, (err, addr, fam) => {
+                assert.equal(err, null);
+                assert.equal(addr, "93.184.216.34");
+                assert.equal(fam, 4);
+            });
+            options.lookup(options.hostname, { all: true }, (err, records) => {
+                assert.equal(err, null);
+                assert.deepEqual(records, [{ address: "93.184.216.34", family: 4 }]);
+            });
+            const res = new PassThrough();
+            res.statusCode = 302;
+            res.headers = { location: "http://127.0.0.1:17371/config" };
+            onResponse(res);
+            res.end();
+        };
+        return req;
+    };
+
+    await assert.rejects(
+        () =>
+            requestWithSafeRedirects(
+                "https://rebind.example/start",
+                { method: "GET", headers: { authorization: "Bearer secret" } },
+                { lookup: rebindingLookup, requestImpl: fakeRequest },
+            ),
+        (err) => err?.status === 403 && /loopback and private/i.test(err.message),
+    );
+    // DNS lookup ran once for hop 0; loopback literal on hop 1 was blocked before any 2nd transport call.
+    assert.equal(lookupCalls, 1);
+    assert.equal(transportCalls.length, 1);
+    assert.equal(transportCalls[0].hostname, "rebind.example");
+});
+
+test("proxy strips sensitive auth headers on cross-origin redirects while preserving them on same-origin redirects", async (t) => {
+    const serverB = await listenServer(
+        createServer((req, res) => {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+                JSON.stringify({
+                    server: "B",
+                    path: req.url,
+                    authorization: req.headers.authorization || null,
+                    cookie: req.headers.cookie || null,
+                    xApiKey: req.headers["x-api-key"] || null,
+                    xGoogApiKey: req.headers["x-goog-api-key"] || null,
+                    xTraceId: req.headers["x-trace-id"] || null,
+                }),
+            );
+        }),
+    );
+    t.after(() => serverB.close());
+
+    const serverA = await listenServer(
+        createServer((req, res) => {
+            if (req.url === "/redirect-cross") {
+                res.writeHead(302, { location: `${serverB.url}/final` });
+                res.end();
+                return;
+            }
+            if (req.url === "/redirect-same") {
+                res.writeHead(302, { location: "/same-final" });
+                res.end();
+                return;
+            }
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(
+                JSON.stringify({
+                    server: "A",
+                    path: req.url,
+                    authorization: req.headers.authorization || null,
+                    xTraceId: req.headers["x-trace-id"] || null,
+                }),
+            );
+        }),
+    );
+    t.after(() => serverA.close());
+
+    const proxy = await listenServer(createProxyServer({ allowPrivate: true, quiet: true }));
+    t.after(() => proxy.close());
+
+    const crossRes = await fetch(`${proxy.url}/${serverA.url}/redirect-cross`, {
+        headers: {
+            Origin: "http://localhost:3000",
+            Authorization: "Bearer upstream-secret",
+            Cookie: "session=abc",
+            "x-api-key": "secret-key",
+            "x-goog-api-key": "gemini-key",
+            "x-trace-id": "trace-123",
+        },
+    });
+    assert.equal(crossRes.status, 200);
+    assert.deepEqual(await crossRes.json(), {
+        server: "B",
+        path: "/final",
+        authorization: null,
+        cookie: null,
+        xApiKey: null,
+        xGoogApiKey: null,
+        xTraceId: "trace-123",
+    });
+
+    const sameRes = await fetch(`${proxy.url}/${serverA.url}/redirect-same`, {
+        headers: {
+            Origin: "http://localhost:3000",
+            Authorization: "Bearer upstream-secret",
+            "x-trace-id": "trace-456",
+        },
+    });
+    assert.equal(sameRes.status, 200);
+    assert.deepEqual(await sameRes.json(), {
+        server: "A",
+        path: "/same-final",
+        authorization: "Bearer upstream-secret",
+        xTraceId: "trace-456",
+    });
 });

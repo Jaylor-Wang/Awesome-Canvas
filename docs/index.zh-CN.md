@@ -3,7 +3,7 @@
 ## 项目介绍
 
 - [快速开始](/zh-CN/docs/overview/quick-start)
-- [外部 Agent 接入 (OMP / Claude Code CLI)](/zh-CN/docs/overview/mcp-omp-claude-code)
+- [外部 Agent 接入 (OMP / Antigravity)](/zh-CN/docs/overview/mcp-omp-antigravity)
 - [功能介绍](/zh-CN/docs/overview/features)
 - [Render 部署](/zh-CN/docs/overview/render)
 - [Docker 部署](/zh-CN/docs/overview/docker)

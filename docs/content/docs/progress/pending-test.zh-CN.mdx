@@ -5,7 +5,7 @@ description: 当前版本已实现但仍需人工验证的变更项
 
 # 待测试
 
-- 标准 MCP 状态指示与外部 Agent 接入（阶段三）：当外部 Agent（专属支持 OMP 与 Claude Code CLI）通过 MCP 修改画布时，前端顶栏指示器（`McpStatusIndicator`）实时点亮并展示连接数，修改后顶部显示「外部 Agent 已更新画布」撤销条，支持一键 Undo 保护；提供面向 OMP 与 Claude Code CLI 的专属接入配置。
+- 标准 MCP 状态指示与外部 Agent 接入（阶段三）：当外部 Agent（专属支持 OMP 与 Antigravity）通过 MCP 修改画布时，前端顶栏指示器（`McpStatusIndicator`）实时点亮并展示连接数，修改后顶部显示「外部 Agent 已更新画布」撤销条，支持一键 Undo 保护；提供面向 OMP 与 Antigravity 的专属接入配置。
 - 标准 MCP 全双工 WebSocket 桥接（阶段二）：Canvas Agent HTTP 服务挂载了 `/canvas-bridge` WebSocket 网关，前端在连接时自动升级为全双工 WebSocket 长连接。画布快照同步与工具调用（`canvas_apply_ops` 等）优先走 WS 实时往返，端到端调用耗时降至毫秒级（约 2~10ms），不再依赖低效的 SSE + POST 轮转；若 WebSocket 异常断开可自动降级走原有 SSE 与 HTTP POST 保证可用性。
 - 标准 MCP 核心服务（阶段一）：`canvas-mcp mcp --core` 现已支持标准 MCP Resources 与分层工具模式。外部 MCP Client 连接后可读取 `canvas://current/state`（当前画布快照）与 `canvas://current/selection`（当前选区）；启动参数带 `--core` 或环境变量 `CANVAS_MCP_MODE=core` 时自动过滤为 10 个高频核心工具，避免外部模型上下文膨胀；未指定时默认保持全量工具给脚本使用。HTTP 服务新增 `/api/resources/state` 与 `/api/resources/selection` 接口，支持直接查询。
 - 画布图片预览：画布图片节点、左侧元素列表、节点参考栏、我的资产卡片、资产选择弹窗、生图工作台的结果卡片与历史缩略图、生图和视频工作台的参考图都使用最大边长 768px 的缩略图渲染，使图片较多时不再反复解码原图。缩略图只存在本地，画布数据、资产数据、生图历史、导出包和 WebDAV 同步里都不应出现缩略图内容，删除图片或用不到时也应一并清掉。点开大图、编辑、下载、导出和生成参考图必须继续使用原始图片；图片本身不超过 768px、只有远端地址（跨域读不到本地内容）、或使用自定义封面时应回退原图。

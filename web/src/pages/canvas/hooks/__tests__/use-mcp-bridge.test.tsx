@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
+import { useCanvasHistory } from "../use-canvas-history";
+import { useCanvasState } from "../use-canvas-state";
 import { useMcpBridge } from "../use-mcp-bridge";
 import { useMcpStore } from "../../../../stores/use-mcp-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasConnection, type ViewportTransform } from "../../../../types/canvas";
@@ -19,6 +21,8 @@ vi.mock("antd", () => ({
         warning: vi.fn(),
     },
 }));
+
+vi.mock("@/stores/canvas/use-canvas-store", () => ({ useCanvasStore: vi.fn() }));
 
 vi.mock("@/services/api/canvas-mcp", () => ({
     connectCanvasBridge: vi.fn(),
@@ -102,6 +106,7 @@ describe("useMcpBridge", () => {
         return renderHook(() =>
             useMcpBridge({
                 projectId: "proj-1",
+                projectLoaded: true,
                 title: "Test Project",
                 nodes: nodesRef.current,
                 connections: connectionsRef.current,
@@ -123,6 +128,45 @@ describe("useMcpBridge", () => {
         );
     }
 
+    it("waits for project restoration before exposing a snapshot or accepting writes", async () => {
+        const { result, rerender } = renderHook(
+            ({ projectLoaded }) =>
+                useMcpBridge({
+                    projectId: "proj-1",
+                    projectLoaded,
+                    title: "Restored project",
+                    nodes: projectLoaded ? initialNodes : [],
+                    connections: initialConnections,
+                    selectedNodeIds,
+                    viewport: initialViewport,
+                    nodesRef,
+                    connectionsRef,
+                    selectedNodeIdsRef,
+                    viewportRef,
+                    generateNodeRef,
+                    setNodes,
+                    setConnections,
+                    setSelectedNodeIds,
+                    setSelectedConnectionId,
+                    setViewport,
+                    setContextMenu,
+                }),
+            { initialProps: { projectLoaded: false } },
+        );
+
+        expect(canvasMcpApi.connectCanvasBridge).not.toHaveBeenCalled();
+        expect(useMcpStore.getState().canvasContext).toBeNull();
+        expect(() => result.current.applyAgentOps([{ type: "add_node" }])).toThrow("[NO_CANVAS]");
+        expect(setNodes).not.toHaveBeenCalled();
+        expect(canvasMcpApi.postState).not.toHaveBeenCalled();
+
+        await act(async () => rerender({ projectLoaded: true }));
+        const callbacks = vi.mocked(canvasMcpApi.connectCanvasBridge).mock.lastCall?.[3];
+        if (!callbacks || typeof callbacks === "function") throw new Error("Expected bridge callbacks");
+        act(() => callbacks.onConnected?.());
+        expect(canvasMcpApi.postState).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), expect.objectContaining({ nodes: initialNodes }));
+    });
+
     it("should mount canvas context to useMcpStore on render", () => {
         setupBridge();
 
@@ -133,11 +177,68 @@ describe("useMcpBridge", () => {
         expect(context?.canUndo).toBe(false);
     });
 
-    it("should apply canvas_apply_ops adding node and retain undo snapshot", () => {
-        const { result } = setupBridge();
+    it("should apply canvas_apply_ops into unified main canvas history and undo immediately via TopBar/Ctrl+Z path", async () => {
+        const { result } = renderHook(() => {
+            const canvasState = useCanvasState();
+            const syncRef = { current: null as ((override?: { nodes: CanvasNodeData[]; connections: CanvasConnection[]; selectedNodeIds?: string[] }) => void) | null };
+            const history = useCanvasHistory({
+                projectLoaded: canvasState.state.projectLoaded,
+                nodes: canvasState.state.nodes,
+                connections: canvasState.state.connections,
+                chatSessions: canvasState.state.chatSessions,
+                activeChatId: canvasState.state.activeChatId,
+                backgroundMode: canvasState.state.backgroundMode,
+                showImageInfo: canvasState.state.showImageInfo,
+                setters: canvasState.setters,
+                refs: canvasState.refs,
+                onHistoryApplied: (entry) => {
+                    syncRef.current?.({ nodes: entry.nodes, connections: entry.connections, selectedNodeIds: [] });
+                },
+            });
+            const bridge = useMcpBridge({
+                projectId: "proj-1",
+                projectLoaded: canvasState.state.projectLoaded,
+                title: "Test Project",
+                nodes: canvasState.state.nodes,
+                connections: canvasState.state.connections,
+                selectedNodeIds: canvasState.state.selectedNodeIds,
+                viewport: canvasState.state.viewport,
+                nodesRef: canvasState.refs.nodesRef,
+                connectionsRef: canvasState.refs.connectionsRef,
+                selectedNodeIdsRef: canvasState.refs.selectedNodeIdsRef,
+                viewportRef: canvasState.refs.viewportRef,
+                generateNodeRef,
+                commitHistoryChange: history.commitAtomicChange,
+                undoCanvas: history.undo,
+                canUndo: canvasState.state.historyState.canUndo,
+                setNodes: canvasState.setters.setNodes,
+                setConnections: canvasState.setters.setConnections,
+                setSelectedNodeIds: canvasState.setters.setSelectedNodeIds,
+                setSelectedConnectionId: canvasState.setters.setSelectedConnectionId,
+                setViewport: canvasState.setters.setViewport,
+                setContextMenu: canvasState.setters.setContextMenu,
+            });
+            syncRef.current = bridge.syncSnapshotNow;
+            return { canvasState, history, bridge };
+        });
+
+        await act(async () => {
+            result.current.canvasState.setters.setNodes(initialNodes);
+            result.current.canvasState.setters.setConnections(initialConnections);
+            result.current.history.initializeHistory({
+                nodes: initialNodes,
+                connections: initialConnections,
+                chatSessions: [],
+                activeChatId: null,
+                backgroundMode: "lines",
+                showImageInfo: false,
+            });
+            result.current.canvasState.setters.setProjectLoaded(true);
+            await Promise.resolve();
+        });
 
         act(() => {
-            result.current.applyAgentOps([
+            result.current.bridge.applyAgentOps([
                 {
                     type: "add_node",
                     id: "node-new",
@@ -150,41 +251,168 @@ describe("useMcpBridge", () => {
             ]);
         });
 
-        expect(setNodes).toHaveBeenCalled();
-        const updatedNodes = nodesRef.current;
-        expect(updatedNodes.some((n) => n.id === "node-new")).toBe(true);
+        expect(result.current.canvasState.state.nodes.some((n) => n.id === "node-new")).toBe(true);
+        // Main history state (used by TopBar Undo button and Ctrl+Z) is immediately undoable without waiting 180ms.
+        expect(result.current.canvasState.state.historyState.canUndo).toBe(true);
+        expect(useMcpStore.getState().canvasContext?.canUndo).toBe(true);
 
-        const context = useMcpStore.getState().canvasContext;
-        expect(context?.canUndo).toBe(true);
+        vi.mocked(canvasMcpApi.postState).mockClear();
+
+        // Trigger the EXACT UI / shortcut undo entry (history.undo), NOT a separate agent snapshot.
+        act(() => {
+            result.current.history.undo();
+        });
+
+        expect(result.current.canvasState.state.nodes.some((n) => n.id === "node-new")).toBe(false);
+        expect(result.current.canvasState.state.nodes.length).toBe(2);
+        expect(result.current.canvasState.state.historyState.canUndo).toBe(false);
+        expect(result.current.canvasState.state.historyState.canRedo).toBe(true);
+        expect(canvasMcpApi.postState).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.any(String),
+            expect.any(String),
+            expect.objectContaining({
+                projectId: "proj-1",
+                nodes: expect.not.arrayContaining([expect.objectContaining({ id: "node-new" })]),
+            }),
+        );
+
+        // Redo restores the Agent node cleanly.
+        act(() => {
+            result.current.history.redo();
+        });
+        expect(result.current.canvasState.state.nodes.some((n) => n.id === "node-new")).toBe(true);
+
+        // Legacy store context undoOps delegates to the exact same history.undo().
+        act(() => {
+            useMcpStore.getState().canvasContext?.undoOps();
+        });
+        expect(result.current.canvasState.state.nodes.some((n) => n.id === "node-new")).toBe(false);
     });
 
-    it("should undo canvas_apply_ops and restore previous state", () => {
-        const { result } = setupBridge();
+    it("records standalone set_viewport and mixed batches in unified history and restores viewport on undo/redo", async () => {
+        const { result } = renderHook(() => {
+            const canvasState = useCanvasState();
+            const syncRef = {
+                current: null as ((override?: { nodes: CanvasNodeData[]; connections: CanvasConnection[]; selectedNodeIds?: string[]; viewport?: ViewportTransform }) => void) | null,
+            };
+            const history = useCanvasHistory({
+                projectLoaded: canvasState.state.projectLoaded,
+                nodes: canvasState.state.nodes,
+                connections: canvasState.state.connections,
+                chatSessions: canvasState.state.chatSessions,
+                activeChatId: canvasState.state.activeChatId,
+                backgroundMode: canvasState.state.backgroundMode,
+                showImageInfo: canvasState.state.showImageInfo,
+                setters: canvasState.setters,
+                refs: canvasState.refs,
+                onHistoryApplied: (entry) => {
+                    syncRef.current?.({
+                        nodes: entry.nodes,
+                        connections: entry.connections,
+                        selectedNodeIds: [],
+                        ...(entry.viewport ? { viewport: entry.viewport } : {}),
+                    });
+                },
+            });
+            const bridge = useMcpBridge({
+                projectId: "proj-1",
+                projectLoaded: canvasState.state.projectLoaded,
+                title: "Test Project",
+                nodes: canvasState.state.nodes,
+                connections: canvasState.state.connections,
+                selectedNodeIds: canvasState.state.selectedNodeIds,
+                viewport: canvasState.state.viewport,
+                nodesRef: canvasState.refs.nodesRef,
+                connectionsRef: canvasState.refs.connectionsRef,
+                selectedNodeIdsRef: canvasState.refs.selectedNodeIdsRef,
+                viewportRef: canvasState.refs.viewportRef,
+                generateNodeRef,
+                commitHistoryChange: history.commitAtomicChange,
+                undoCanvas: history.undo,
+                canUndo: canvasState.state.historyState.canUndo,
+                setNodes: canvasState.setters.setNodes,
+                setConnections: canvasState.setters.setConnections,
+                setSelectedNodeIds: canvasState.setters.setSelectedNodeIds,
+                setSelectedConnectionId: canvasState.setters.setSelectedConnectionId,
+                setViewport: canvasState.setters.setViewport,
+                setContextMenu: canvasState.setters.setContextMenu,
+            });
+            syncRef.current = bridge.syncSnapshotNow;
+            return { canvasState, history, bridge };
+        });
+
+        await act(async () => {
+            result.current.canvasState.setters.setNodes(initialNodes);
+            result.current.canvasState.setters.setConnections(initialConnections);
+            result.current.canvasState.setters.setViewport({ x: 10, y: 20, k: 1 });
+            result.current.canvasState.refs.viewportRef.current = { x: 10, y: 20, k: 1 };
+            result.current.history.initializeHistory({
+                nodes: initialNodes,
+                connections: initialConnections,
+                chatSessions: [],
+                activeChatId: null,
+                backgroundMode: "lines",
+                showImageInfo: false,
+            });
+            result.current.canvasState.setters.setProjectLoaded(true);
+            await Promise.resolve();
+        });
+
+        // 1. Standalone set_viewport must push a history entry and revert cleanly.
+        act(() => {
+            result.current.bridge.applyAgentOps([{ type: "set_viewport", viewport: { x: 250, y: -120, k: 1.5 } }]);
+        });
+        expect(result.current.canvasState.state.viewport).toEqual({ x: 250, y: -120, k: 1.5 });
+        expect(result.current.canvasState.state.historyState.canUndo).toBe(true);
+
+        vi.mocked(canvasMcpApi.postState).mockClear();
+        act(() => {
+            result.current.history.undo();
+        });
+        expect(result.current.canvasState.state.viewport).toEqual({ x: 10, y: 20, k: 1 });
+        expect(canvasMcpApi.postState).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), expect.objectContaining({ viewport: { x: 10, y: 20, k: 1 } }));
 
         act(() => {
-            result.current.applyAgentOps([
-                {
-                    type: "add_node",
-                    id: "node-new",
-                    nodeType: "text",
-                    title: "New Agent Node",
-                    position: { x: 300, y: 400 },
-                },
+            result.current.history.redo();
+        });
+        expect(result.current.canvasState.state.viewport).toEqual({ x: 250, y: -120, k: 1.5 });
+
+        // 2. Mixed batch (add_node + set_viewport) must revert BOTH nodes and viewport together.
+        act(() => {
+            result.current.bridge.applyAgentOps([
+                { type: "add_node", id: "node-mixed", nodeType: "text", title: "Mixed" },
+                { type: "set_viewport", viewport: { x: -50, y: 80, k: 0.75 } },
             ]);
         });
-
-        expect(nodesRef.current.some((n) => n.id === "node-new")).toBe(true);
-
-        const context = useMcpStore.getState().canvasContext;
-        expect(context?.canUndo).toBe(true);
+        expect(result.current.canvasState.state.nodes.some((n) => n.id === "node-mixed")).toBe(true);
+        expect(result.current.canvasState.state.viewport).toEqual({ x: -50, y: 80, k: 0.75 });
 
         act(() => {
-            context?.undoOps();
+            result.current.history.undo();
         });
+        expect(result.current.canvasState.state.nodes.some((n) => n.id === "node-mixed")).toBe(false);
+        expect(result.current.canvasState.state.viewport).toEqual({ x: 250, y: -120, k: 1.5 });
+    });
 
-        expect(nodesRef.current.some((n) => n.id === "node-new")).toBe(false);
-        expect(nodesRef.current.length).toBe(2);
-        expect(useMcpStore.getState().canvasContext?.canUndo).toBe(false);
+    it("reports original batch indices and distinguishes queued generations from invalid targets", async () => {
+        const { result } = setupBridge();
+        await act(async () => {
+            const snapshot = result.current.applyAgentOps([
+                { type: "add_node", id: "new-node" },
+                { type: "run_generation", nodeId: "new-node", mode: "text", prompt: "Generate text" },
+                { type: "update_node", id: "new-node", patch: { title: "Updated" } },
+                { type: "run_generation", nodeId: "missing" },
+            ]);
+            expect(snapshot.appliedOps).toEqual([
+                { index: 0, type: "add_node", id: "new-node", success: true },
+                { index: 1, type: "run_generation", id: "new-node", success: true, status: "queued" },
+                { index: 2, type: "update_node", id: "new-node", success: true },
+                { index: 3, type: "run_generation", id: "missing", success: false, error: "Node not found" },
+            ]);
+            expect(generateNodeRef.current).not.toHaveBeenCalled();
+        });
+        expect(generateNodeRef.current).toHaveBeenCalledExactlyOnceWith("new-node", "text", "Generate text");
     });
 
     it("should handle run_generation op by calling generateNodeRef", async () => {

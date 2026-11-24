@@ -3,7 +3,7 @@ import { devtools, persist, type PersistStorage, type StorageValue } from "zusta
 
 import { nanoid } from "nanoid";
 import i18n from "@/i18n";
-import { localForageStorage } from "@/lib/localforage-storage";
+import { canvasIndexedDbStorage } from "@/lib/localforage-storage";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
@@ -28,6 +28,7 @@ export type CanvasDeletedProject = {
 
 type CanvasStore = {
     hydrated: boolean;
+    hydrationError: Error | null;
     projects: CanvasProject[];
     deletedProjects: CanvasDeletedProject[];
     createProject: (title?: string) => string;
@@ -42,50 +43,98 @@ type CanvasStore = {
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
 const CANVAS_STORE_KEY = "infinite-canvas:canvas_store";
 type PersistedCanvasState = Pick<CanvasStore, "projects" | "deletedProjects">;
-let saveTimer: number | undefined = undefined;
+let persistScheduled = false;
 let queuedPersistState: PersistedCanvasState | null = null;
+let pendingPersistName: string = CANVAS_STORE_KEY;
 let pendingPersistValue: StorageValue<CanvasStore> | null = null;
+let lastPersistPromise: Promise<void> = Promise.resolve();
+const beforeFlushListeners = new Set<() => void>();
 
-/** 立即刷盘所有待持久化的画布数据 */
-export function flushPendingCanvasPersist() {
-    clearTimeout(saveTimer);
-    saveTimer = undefined;
-    if (pendingPersistValue) {
-        const valueToSave = pendingPersistValue;
-        pendingPersistValue = null;
-        void localForageStorage.setItem(CANVAS_STORE_KEY, JSON.stringify(valueToSave));
+/** Register a synchronous hook (e.g. active canvas page) to flush buffered edits into store before persist. */
+export function registerCanvasBeforeFlush(listener: () => void): () => void {
+    beforeFlushListeners.add(listener);
+    return () => {
+        beforeFlushListeners.delete(listener);
+    };
+}
+
+function commitPendingPersistNow(): Promise<void> {
+    persistScheduled = false;
+    if (!pendingPersistValue) return lastPersistPromise;
+    const keyToSave = pendingPersistName || CANVAS_STORE_KEY;
+    const valueToSave = pendingPersistValue;
+    pendingPersistValue = null;
+    const write = canvasIndexedDbStorage.setItem(keyToSave, JSON.stringify(valueToSave));
+    lastPersistPromise = write;
+    void write.catch((error: unknown) => {
+        if (lastPersistPromise === write && !pendingPersistValue) {
+            pendingPersistName = keyToSave;
+            pendingPersistValue = valueToSave;
+        }
+        console.error("Failed to persist canvas projects", error);
+    });
+    return write;
+}
+
+/** 立即刷盘所有待持久化的画布数据（同步排空页面层缓冲，并立刻启动单次落盘写入） */
+export function flushPendingCanvasPersist(): Promise<void> {
+    for (const listener of beforeFlushListeners) {
+        try {
+            listener();
+        } catch {
+            // Keep flushing remaining listeners and pending store state even if one hook throws.
+        }
     }
+    return commitPendingPersistNow();
 }
 
 if (typeof window !== "undefined") {
-    window.addEventListener("beforeunload", flushPendingCanvasPersist);
+    window.addEventListener("beforeunload", () => {
+        void flushPendingCanvasPersist();
+    });
+    window.addEventListener("pagehide", () => {
+        void flushPendingCanvasPersist();
+    });
+}
+if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+            void flushPendingCanvasPersist();
+        }
+    });
 }
 
 const canvasStorage: PersistStorage<CanvasStore> = {
     getItem: async (name) => {
-        const value = await localForageStorage.getItem(name);
+        const value = await canvasIndexedDbStorage.getItem(name);
         if (!value) return null;
         const parsed = JSON.parse(value) as StorageValue<CanvasStore>;
         queuedPersistState = parsed.state as PersistedCanvasState;
         return parsed;
     },
     setItem: (name, value) => {
+        // A failed or pending read must not be replaced with the initial empty state.
+        if (!useCanvasStore.getState().hydrated) return;
         const nextState = value.state as PersistedCanvasState;
         if (queuedPersistState && queuedPersistState.projects === nextState.projects && queuedPersistState.deletedProjects === nextState.deletedProjects) return;
         queuedPersistState = nextState;
+        pendingPersistName = name;
         pendingPersistValue = value;
-        clearTimeout(saveTimer);
-        saveTimer = window.setTimeout(() => {
-            saveTimer = undefined;
-            pendingPersistValue = null;
-            void localForageStorage.setItem(name, JSON.stringify(value));
-        }, 400);
+        // Coalesce same-tick store updates (e.g. nodes + viewport flush) without adding a second debounce layer on top of page-level debouncing.
+        if (!persistScheduled) {
+            persistScheduled = true;
+            queueMicrotask(() => {
+                if (persistScheduled) void commitPendingPersistNow();
+            });
+        }
     },
     removeItem: (name) => {
-        clearTimeout(saveTimer);
-        saveTimer = undefined;
+        persistScheduled = false;
         pendingPersistValue = null;
-        return localForageStorage.removeItem(name);
+        queuedPersistState = null;
+        const removal = canvasIndexedDbStorage.removeItem(name);
+        lastPersistPromise = removal;
+        return removal;
     },
 };
 
@@ -94,6 +143,7 @@ export const useCanvasStore = create<CanvasStore>()(
         persist(
             (set, get) => ({
                 hydrated: false,
+                hydrationError: null,
                 projects: [],
                 deletedProjects: [],
                 createProject: (title = i18n.t("canvas.project.untitled")) => {
@@ -174,11 +224,23 @@ export const useCanvasStore = create<CanvasStore>()(
                         projects: state.projects,
                         deletedProjects: state.deletedProjects,
                     }) as StorageValue<CanvasStore>["state"],
-                onRehydrateStorage: () => () => {
-                    useCanvasStore.setState({ hydrated: true });
+                onRehydrateStorage: () => (_state, error) => {
+                    if (error) {
+                        console.error("Failed to load canvas projects", error);
+                        const hydrationError = error instanceof Error ? error : new Error("Failed to load canvas projects", { cause: error });
+                        useCanvasStore.setState({ hydrated: false, hydrationError });
+                        return;
+                    }
+                    useCanvasStore.setState({ hydrated: true, hydrationError: null });
                 },
             },
         ),
         { name: "CanvasStore", enabled: import.meta.env.DEV },
     ),
 );
+
+export function retryCanvasHydration() {
+    if (!useCanvasStore.getState().hydrationError) return;
+    useCanvasStore.setState({ hydrationError: null });
+    return useCanvasStore.persist.rehydrate();
+}

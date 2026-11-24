@@ -345,13 +345,16 @@ function fileExtension(mimeType: string, storageKey: string) {
     return storageKey.startsWith("image:") ? "png" : "bin";
 }
 
-function waitForHydration<T extends { hydrated: boolean }>(store: { getState: () => T; subscribe: (listener: (state: T) => void) => () => void }) {
-    if (store.getState().hydrated) return Promise.resolve();
-    return new Promise<void>((resolve) => {
+function waitForHydration<T extends { hydrated: boolean; hydrationError?: Error | null }>(store: { getState: () => T; subscribe: (listener: (state: T) => void) => () => void }) {
+    const initial = store.getState();
+    if (initial.hydrationError) return Promise.reject(initial.hydrationError);
+    if (initial.hydrated) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
         const unsubscribe = store.subscribe((state) => {
-            if (!state.hydrated) return;
+            if (!state.hydrated && !state.hydrationError) return;
             unsubscribe();
-            resolve();
+            if (state.hydrationError) reject(state.hydrationError);
+            else resolve();
         });
     });
 }

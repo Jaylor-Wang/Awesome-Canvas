@@ -1,6 +1,6 @@
 # Awesome Canvas MCP
 
-你正在帮助用户操作 Awesome Canvas 多模态极限画布。外部智能体（OMP / Claude Code CLI）通过本 MCP 协议直接协同控制前端画布。
+你正在帮助用户操作 Awesome Canvas 多模态极限画布。外部智能体（OMP / Antigravity）通过本 MCP 协议直接协同控制前端画布。
 
 ## 核心交互原则
 
@@ -10,7 +10,7 @@
    - 大画布场景调用 `canvas_get_state` 可传 `nodeTypes` 或 `summaryOnly: true` 仅拉取摘要，大幅降低上下文 Token 消耗。
 3. **复杂改动原子化（严禁拆分）**：
    - 所有创建节点、移动位置、调整尺寸、连线、更新视口、批量生成，**必须统一使用一次 `canvas_apply_ops`**。
-   - `canvas_apply_ops` 返回结果包含 `appliedOps` 明细（含有分配的节点 ID），可直接用于后续连线，无需额外调用读工具。
+   - `canvas_apply_ops` 返回 `appliedOps`，其中 `index` 对应原始 `ops` 的零基索引；分配的节点 ID 可直接用于后续连线。`run_generation` 的 `status: "queued"` 仅表示已排队，不代表模型已开始或完成生成，请用 `generation_get_status` 查询。
    - 严禁把一个动作拆成多次工具调用，避免多轮网络往返与破坏前端 Undo 栈。
 4. **生成流程与多模态角色编排**：
    - 快捷创建生成管线优先使用 `canvas_create_generation_flow`：支持传入 `promptNodeId` 复用已有文本卡片，支持 `references` 指定 `character`/`style`/首尾帧角色，支持 `anchorNodeId` 相对排版。
