@@ -268,7 +268,11 @@ export default function McpDocsPage() {
                         {selectedClient === "omp" ? (
                             <>
                                 <div className="mb-2 flex items-center justify-between">
-                                    <span className="text-xs text-stone-500 dark:text-stone-400">{isZh ? "将配置写入 ~/.omp/agent/config.yml 或用户级 mcp.json：" : "Add to user-level OMP MCP configuration:"}</span>
+                                    <span className="text-xs text-stone-500 dark:text-stone-400">
+                                        {isZh
+                                            ? "将示例保存到 ~/.omp/agent/mcp.json。如果已有 mcpServers，将 awesome-canvas 条目合并进去。"
+                                            : "Save the example to ~/.omp/agent/mcp.json. If mcpServers already exists, merge the awesome-canvas entry into it."}
+                                    </span>
                                     <Button size="small" type="text" icon={copiedKey === "omp" ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />} onClick={() => handleCopy("omp", OMP_CONFIG_SNIPPET)}>
                                         {isZh ? "复制配置" : "Copy"}
                                     </Button>

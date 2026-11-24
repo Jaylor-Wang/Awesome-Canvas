@@ -6,7 +6,11 @@ const { getItem, setItem } = vi.hoisted(() => ({
     setItem: vi.fn<(key: string, value: string) => Promise<void>>().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/localforage-storage", () => ({
-    canvasIndexedDbStorage: { getItem, setItem, removeItem: async () => {} },
+    canvasIndexedDbStorage: {
+        getItem,
+        updateItem: async (key: string, update: (current: string | null) => string) => setItem(key, update(await getItem(key))),
+        removeItem: async () => {},
+    },
 }));
 
 describe("useCanvasStore", () => {
@@ -54,6 +58,29 @@ describe("useCanvasStore", () => {
         } finally {
             log.mockRestore();
         }
+    });
+
+    it("merges local edits with a newer shared snapshot without reviving a deleted canvas", async () => {
+        const first = useCanvasStore.getState().createProject("First");
+        const second = useCanvasStore.getState().createProject("Second");
+        const deleted = useCanvasStore.getState().createProject("Deleted in another tab");
+        await flushPendingCanvasPersist();
+        const local = useCanvasStore.getState();
+        getItem.mockResolvedValueOnce(
+            JSON.stringify({
+                state: {
+                    projects: local.projects.filter(({ id }) => id !== deleted).map((project) => (project.id === second ? { ...project, title: "Edited in the other tab" } : project)),
+                    deletedProjects: [{ id: deleted, deletedAt: new Date().toISOString() }],
+                },
+            }),
+        );
+        local.renameProject(first, "Edited here");
+        local.renameProject(deleted, "Stale rename");
+        await flushPendingCanvasPersist();
+        const saved = JSON.parse(setItem.mock.lastCall![1]).state;
+        expect(saved.projects).toHaveLength(2);
+        expect(saved.projects).toEqual(expect.arrayContaining([expect.objectContaining({ id: first, title: "Edited here" }), expect.objectContaining({ id: second, title: "Edited in the other tab" })]));
+        expect(saved.deletedProjects).toEqual([expect.objectContaining({ id: deleted })]);
     });
 
     it("can create a new project with defaults", () => {

@@ -47,8 +47,13 @@ export const SITE_TOOL_LABELS: Record<SiteToolName, string> = {
 };
 
 type SiteToolInput = Record<string, unknown>;
-type SiteToolContext = { canvasSnapshot?: CanvasAgentSnapshot | null; getCanvasSnapshot?: () => CanvasAgentSnapshot | null };
+type SiteToolContext = {
+    canvasSnapshot?: CanvasAgentSnapshot | null;
+    getCanvasSnapshot?: () => CanvasAgentSnapshot | null;
+    getTrackedGeneration?: (nodeId: string) => TrackedGeneration | undefined;
+};
 type GenerationStatus = "idle" | "queued" | "running" | "succeeded" | "failed";
+export type TrackedGeneration = { status: Exclude<GenerationStatus, "idle">; kind: string; prompt: string; error?: string };
 type GenerationStatusItem = {
     id: string;
     source: "canvas";
@@ -88,26 +93,26 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, _nav
     }
 }
 
-function collectGenerationTasks(input: SiteToolInput, canvasSnapshot?: CanvasAgentSnapshot | null) {
+function collectGenerationTasks(input: SiteToolInput, canvasSnapshot?: CanvasAgentSnapshot | null, getTrackedGeneration?: SiteToolContext["getTrackedGeneration"]) {
     const nodeIds = new Set(Array.isArray(input.nodeIds) ? input.nodeIds.filter((id): id is string => typeof id === "string") : []);
-    const limit = Math.max(1, Math.min(100, Math.floor(Number(input.limit)) || 20));
     const tasks: GenerationStatusItem[] = [];
 
     if (canvasSnapshot) {
         canvasSnapshot.nodes.forEach((node) => {
-            const status = normalizeCanvasGenerationStatus(node.metadata?.status);
+            const tracked = getTrackedGeneration?.(node.id);
+            const status = tracked?.status ?? normalizeCanvasGenerationStatus(node.metadata?.status);
             if (!status || (nodeIds.size && !nodeIds.has(node.id))) return;
             const metadata = node.metadata || {};
-            if (!nodeIds.size && node.type !== "config" && status !== "running" && status !== "failed" && !metadata.generationMode && !metadata.generationType && !metadata.model) return;
+            if (!tracked && !nodeIds.size && node.type !== "config" && status !== "running" && status !== "failed" && !metadata.generationMode && !metadata.generationType && !metadata.model) return;
             tasks.push({
                 id: node.id,
                 source: "canvas",
                 status,
-                kind: metadata.generationMode || node.type,
+                kind: tracked?.kind || metadata.generationMode || node.type,
                 title: node.title,
-                prompt: compactPrompt(metadata.prompt || metadata.composerContent),
+                prompt: compactPrompt(tracked?.prompt ?? (metadata.prompt || metadata.composerContent)),
                 projectId: canvasSnapshot.projectId,
-                error: metadata.errorDetails,
+                error: tracked ? tracked.error : metadata.errorDetails,
             });
         });
     }
@@ -117,16 +122,17 @@ function collectGenerationTasks(input: SiteToolInput, canvasSnapshot?: CanvasAge
     tasks.forEach((task) => {
         summary[task.status] += 1;
     });
-    return { total: tasks.length, summary, tasks: tasks.slice(0, limit) };
+    return { total: tasks.length, summary, tasks };
 }
 
 async function getGenerationStatus(input: SiteToolInput, context: SiteToolContext = {}) {
     const getSnapshot = () => (context.getCanvasSnapshot ? context.getCanvasSnapshot() : context.canvasSnapshot);
-    const initial = collectGenerationTasks(input, getSnapshot());
+    const collect = () => collectGenerationTasks(input, getSnapshot(), context.getTrackedGeneration);
+    const limit = Math.max(1, Math.min(100, Math.floor(Number(input.limit)) || 20));
+    const page = (result: GenerationTasksResult) => ({ ...result, tasks: result.tasks.slice(0, limit) });
+    const initial = collect();
 
-    if (!input.wait) {
-        return initial;
-    }
+    if (!input.wait) return page(initial);
 
     const taskId = typeof input.taskId === "string" ? input.taskId.trim() : "";
     const targetNodeIds = Array.isArray(input.nodeIds) ? input.nodeIds.filter((id): id is string => typeof id === "string") : [];
@@ -139,15 +145,14 @@ async function getGenerationStatus(input: SiteToolInput, context: SiteToolContex
             return target ? target.status === "succeeded" || target.status === "failed" : false;
         }
         if (targetNodeIds.length > 0) {
-            const targetTasks = result.tasks.filter((task) => targetNodeIds.includes(task.id));
-            if (!targetTasks.length) return false;
-            return targetTasks.every((task) => task.status !== "running" && task.status !== "queued");
+            const completed = new Set(result.tasks.filter(({ status }) => status === "succeeded" || status === "failed").map(({ id }) => id));
+            return targetNodeIds.every((id) => completed.has(id));
         }
         return result.summary.running === 0 && result.summary.queued === 0;
     };
 
     if (isFinished(initial)) {
-        return { ...initial, waited: true, timedOut: false };
+        return { ...page(initial), waited: true, timedOut: false };
     }
 
     let lastResult = initial;
@@ -155,13 +160,13 @@ async function getGenerationStatus(input: SiteToolInput, context: SiteToolContex
         const { promise, resolve } = Promise.withResolvers<void>();
         setTimeout(resolve, 500);
         await promise;
-        lastResult = collectGenerationTasks(input, getSnapshot());
+        lastResult = collect();
         if (isFinished(lastResult)) {
-            return { ...lastResult, waited: true, timedOut: false };
+            return { ...page(lastResult), waited: true, timedOut: false };
         }
     }
 
-    return { ...lastResult, waited: true, timedOut: true };
+    return { ...page(lastResult), waited: true, timedOut: true };
 }
 
 function generationStatusOrder(status: GenerationStatus) {

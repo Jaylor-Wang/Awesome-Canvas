@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { hydrateAssistantImages, hydrateCanvasImages, resetInterruptedGeneration } from "@/lib/canvas/canvas-generation-helpers";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
@@ -79,6 +79,14 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
         initializeHistory,
     } = params;
 
+    const [restoreError, setRestoreError] = useState<Error | null>(null);
+    const [restoreAttempt, setRestoreAttempt] = useState(0);
+    const retryProjectRestore = () => {
+        setRestoreError(null);
+        setRestoreAttempt((attempt) => attempt + 1);
+    };
+
+    const savedProjectDataRef = useRef<ProjectPersistPayload | null>(null);
     const projectSaveTimerRef = useRef<number | undefined>(undefined);
     const viewportSaveTimerRef = useRef<number | undefined>(undefined);
     const projectLoadedRef = useRef(projectLoaded);
@@ -89,15 +97,27 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
     const initializeHistoryRef = useRef(initializeHistory);
     initializeHistoryRef.current = initializeHistory;
 
+    const persistDocumentChanges = useCallback(
+        (targetProjectId: string) => {
+            const previous = savedProjectDataRef.current;
+            const next = latestProjectDataRef.current;
+            if (!previous || loadedProjectIdRef.current !== targetProjectId) return;
+            const fields = Object.keys(previous) as Array<keyof ProjectPersistPayload>;
+            const patch = Object.fromEntries(fields.filter((key) => previous[key] !== next[key]).map((key) => [key, next[key]]));
+            if (!Object.keys(patch).length) return;
+            updateProject(targetProjectId, patch);
+            savedProjectDataRef.current = next;
+        },
+        [latestProjectDataRef, updateProject],
+    );
+
     const flushPendingProjectSave = useCallback(
         (targetProjectId = projectId) => {
             const canPersistTarget = projectLoadedRef.current && loadedProjectIdRef.current === targetProjectId;
             if (projectSaveTimerRef.current !== undefined) {
                 clearTimeout(projectSaveTimerRef.current);
                 projectSaveTimerRef.current = undefined;
-                if (canPersistTarget && latestProjectDataRef.current) {
-                    updateProject(targetProjectId, latestProjectDataRef.current);
-                }
+                if (canPersistTarget) persistDocumentChanges(targetProjectId);
             }
             if (viewportSaveTimerRef.current !== undefined) {
                 clearTimeout(viewportSaveTimerRef.current);
@@ -107,7 +127,7 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
                 }
             }
         },
-        [latestProjectDataRef, projectId, updateProject, viewportRef],
+        [persistDocumentChanges, projectId, updateProject, viewportRef],
     );
 
     // Restore project state with explicit cancellation so a slow hydration for project A can never overwrite project B.
@@ -128,42 +148,46 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
             if (cancelled) return;
             const restoredSessions = await hydrateAssistantImages(project.chatSessions || []);
             if (cancelled) return;
-            setNodes(restoredNodes);
-            setConnections(project.connections);
-            setChatSessions(restoredSessions);
-            setActiveChatId(project.activeChatId || null);
-            setBackgroundMode(project.backgroundMode);
-            setShowImageInfo(project.showImageInfo || false);
-            setViewport(project.viewport);
-            initializeHistoryRef.current({
+            const restored: ProjectPersistPayload = {
                 nodes: restoredNodes,
                 connections: project.connections,
                 chatSessions: restoredSessions,
                 activeChatId: project.activeChatId || null,
                 backgroundMode: project.backgroundMode,
                 showImageInfo: project.showImageInfo || false,
-            });
+            };
+            // Restoring browser-local media URLs must not overwrite edits from another tab.
+            savedProjectDataRef.current = restored;
+            setNodes(restored.nodes);
+            setConnections(restored.connections);
+            setChatSessions(restored.chatSessions);
+            setActiveChatId(restored.activeChatId);
+            setBackgroundMode(restored.backgroundMode);
+            setShowImageInfo(restored.showImageInfo);
+            setViewport(project.viewport);
+            initializeHistoryRef.current(restored);
             loadedProjectIdRef.current = projectId;
             projectLoadedRef.current = true;
             setProjectLoaded(true);
         };
-        void restore();
+        setRestoreError(null);
+        void restore().catch((error: unknown) => {
+            if (!cancelled) setRestoreError(error instanceof Error ? error : new Error("Failed to restore canvas project", { cause: error }));
+        });
 
         return () => {
             cancelled = true;
         };
-    }, [hydrated, openProject, projectId, setActiveChatId, setBackgroundMode, setChatSessions, setConnections, setNodes, setProjectLoaded, setShowImageInfo, setViewport]);
+    }, [hydrated, openProject, projectId, restoreAttempt, setActiveChatId, setBackgroundMode, setChatSessions, setConnections, setNodes, setProjectLoaded, setShowImageInfo, setViewport]);
 
     useEffect(() => {
         if (!projectLoaded || loadedProjectIdRef.current !== projectId || historyPausedRef.current) return;
         clearTimeout(projectSaveTimerRef.current);
         projectSaveTimerRef.current = window.setTimeout(() => {
             projectSaveTimerRef.current = undefined;
-            if (loadedProjectIdRef.current === projectId && latestProjectDataRef.current) {
-                updateProject(projectId, latestProjectDataRef.current);
-            }
+            persistDocumentChanges(projectId);
         }, PROJECT_SAVE_DEBOUNCE_MS);
-    }, [activeChatId, backgroundMode, chatSessions, connections, historyPausedRef, latestProjectDataRef, nodes, projectId, projectLoaded, showImageInfo, updateProject]);
+    }, [activeChatId, backgroundMode, chatSessions, connections, historyPausedRef, nodes, persistDocumentChanges, projectId, projectLoaded, showImageInfo]);
 
     useEffect(() => {
         if (!projectLoaded || loadedProjectIdRef.current !== projectId) return;
@@ -187,5 +211,5 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
         };
     }, [flushPendingProjectSave, projectId]);
 
-    return { flushPendingProjectSave };
+    return { flushPendingProjectSave, restoreError, retryProjectRestore };
 }

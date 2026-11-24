@@ -75,16 +75,16 @@ agy mcp add awesome-canvas -- node "E:/Github/Awesome-Canvas/canvas-mcp/dist/ind
 ```
 
 - **OMP (Open Agent Platform)**：
-在 OMP 的全局用户 MCP 设置（如 `~/.omp/agent/config.yml`）中添加：
-```yaml
-mcp:
-  servers:
-    awesome-canvas:
-      command: "node"
-      args:
-        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
-        - "mcp"
-        - "--core"
+将示例保存到 OMP 的用户级配置 `~/.omp/agent/mcp.json`。如果已有 `mcpServers`，将 `awesome-canvas` 条目合并进去，保留其他服务器。
+```json
+{
+  "mcpServers": {
+    "awesome-canvas": {
+      "command": "node",
+      "args": ["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]
+    }
+  }
+}
 ```
 
 保持浏览器打开画布工程，直接在终端对 OMP 或 Antigravity 发出指令即可操控画布！完整工具手册详见 [外部 Agent 接入文档](docs/content/docs/overview/mcp-omp-antigravity.zh-CN.mdx)。

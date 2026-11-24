@@ -18,7 +18,7 @@ const { mockSetItem, mockGetItem, mockRemoveItem, hydrateCanvasImagesMock, hydra
 vi.mock("@/lib/localforage-storage", () => ({
     canvasIndexedDbStorage: {
         getItem: (...args: unknown[]) => mockGetItem(...args),
-        setItem: (...args: unknown[]) => mockSetItem(...args),
+        updateItem: async (key: string, update: (current: string | null) => string) => mockSetItem(key, update(await mockGetItem(key))),
         removeItem: (...args: unknown[]) => mockRemoveItem(...args),
     },
 }));
@@ -159,6 +159,52 @@ describe("useCanvasProjectPersistence", () => {
         ).toEqual(["node-a"]);
     });
 
+    it("exposes a media restore error and reloads the same project on retry", async () => {
+        const node = createMockNode({ id: "restored" });
+        const error = new Error("Media unavailable");
+        useCanvasStore.setState({ projects: [makeProject("proj-1", "Project 1", [node])] });
+        await flushPendingCanvasPersist();
+        hydrateCanvasImagesMock.mockRejectedValueOnce(error).mockResolvedValueOnce([node]);
+        const store = useCanvasStore.getState();
+        const { result } = renderHook(() => {
+            const { state, refs, setters } = useCanvasState();
+            const persistence = useCanvasProjectPersistence({
+                ...state,
+                ...refs,
+                ...setters,
+                projectId: "proj-1",
+                hydrated: true,
+                openProject: store.openProject,
+                updateProject: store.updateProject,
+                onMissingProject: vi.fn(),
+                latestProjectDataRef: {
+                    current: {
+                        nodes: state.nodes,
+                        connections: state.connections,
+                        chatSessions: state.chatSessions,
+                        activeChatId: state.activeChatId,
+                        backgroundMode: state.backgroundMode,
+                        showImageInfo: state.showImageInfo,
+                    },
+                },
+                historyPausedRef: { current: false },
+                initializeHistory: vi.fn(),
+            });
+            return { ...persistence, state };
+        });
+        await act(async () => {});
+        expect(result.current.restoreError).toBe(error);
+        expect(result.current.state.projectLoaded).toBe(false);
+        expect(store.openProject("proj-1")?.nodes).toEqual([node]);
+        await act(async () => result.current.retryProjectRestore());
+        expect(result.current.restoreError).toBeNull();
+        expect(result.current.state.projectLoaded).toBe(true);
+        expect(result.current.state.nodes).toEqual([node]);
+        mockSetItem.mockClear();
+        await act(async () => vi.advanceTimersByTimeAsync(500));
+        expect(mockSetItem).not.toHaveBeenCalled();
+    });
+
     it.each(["pagehide", "unmount"])("flushes buffered nodes and viewport before the debounce expires on %s", async (trigger) => {
         const initialNode = createMockNode({ id: "n1", type: CanvasNodeType.Text, title: "Before Edit" });
         const editedNode = createMockNode({ id: "n1", type: CanvasNodeType.Text, title: "Last-Millisecond Edit" });
@@ -237,7 +283,7 @@ describe("useCanvasProjectPersistence", () => {
 
         expect(useCanvasStore.getState().openProject("proj-1")?.nodes[0]?.title).toBe("Last-Millisecond Edit");
         expect(useCanvasStore.getState().openProject("proj-1")?.viewport).toEqual({ x: 120, y: -40, k: 1.25 });
-        // Coalesced microtask storage writes both buffered updates in a single localForageStorage.setItem call.
+        // Coalesced microtask storage writes both buffered updates in a single storage transaction.
         expect(mockSetItem).toHaveBeenCalledTimes(1);
         const persistedRaw = mockSetItem.mock.calls[0]?.[1] as string;
         expect(persistedRaw).toContain("Last-Millisecond Edit");

@@ -42,18 +42,17 @@ node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
 (On Windows configurations, use absolute path `E:\Github\Awesome-Canvas\canvas-mcp\dist\index.js` to ensure the latest local build is executed)
 
 #### Option A: Configure OMP (Open Agent Platform)
-Because OMP user configs (such as `~/.omp/agent/config.yml`) typically have `mcp.enableProjectConfig: false`, **configure it directly in your user-level MCP settings**:
+Save the example to OMP's user-level `~/.omp/agent/mcp.json`. If `mcpServers` already exists, merge the `awesome-canvas` entry into it and keep the other servers.
 
-Add the stdio server to your OMP settings:
-```yaml
-mcp:
-  servers:
-    awesome-canvas:
-      command: "node"
-      args:
-        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
-        - "mcp"
-        - "--core"
+```json
+{
+  "mcpServers": {
+    "awesome-canvas": {
+      "command": "node",
+      "args": ["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]
+    }
+  }
+}
 ```
 
 #### Option B: Configure Antigravity (CLI / IDE / App)
@@ -123,7 +122,7 @@ The agent will execute `canvas_apply_ops` and generate the node instantly on you
 | :--- | :--- | :--- |
 | Tool returns `[NO_CANVAS]` | Browser is not open, or on the home page without an active canvas | Open `http://localhost:3000`, enter a project, keep the tab active |
 | MCP server fails to start | Outdated global npx cache or wrong path | Use absolute path: `node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core` |
-| OMP cannot find server | `mcp.enableProjectConfig: false` in `~/.omp/agent/config.yml` | Add server to global user config instead of repo-level configs |
+| OMP cannot find `awesome-canvas` | The entry is missing from the active profile's `mcp.json`, or OMP has not reloaded it | Check `~/.omp/agent/mcp.json` or the active profile's `mcp.json`, then run `/mcp reload` and `/mcp list` |
 | Antigravity lists tools but times out | Stdio MCP launched, but background gateway is off | Run `npm start` in `canvas-mcp` (must listen on port 17371) |
 | Duplicate nodes created | Agent called individual `canvas_create_*` multiple times | Prompt the agent to use a single `canvas_apply_ops` batch call |
 

@@ -28,8 +28,12 @@ export class WebSocketBridge extends BaseBridge<WebSocket> {
         }));
 
         if (typeof ws.on === "function") {
-            ws.on("message", (rawData) => this.handleMessage(clientId, Buffer.from(rawData.toString())));
-            ws.on("close", () => this.unregister(clientId));
+            ws.on("message", (rawData) => {
+                if (this.clients.get(clientId) === ws) this.handleMessage(clientId, Buffer.from(rawData.toString()));
+            });
+            ws.on("close", () => {
+                if (this.clients.get(clientId) === ws) this.unregister(clientId);
+            });
             ws.on("error", (error) => {
                 logger.warn("WebSocket error", { clientId, error });
             });

@@ -281,7 +281,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
         navigate("/canvas", { replace: true });
     }, [navigate]);
 
-    useCanvasProjectPersistence({
+    const { restoreError, retryProjectRestore } = useCanvasProjectPersistence({
         projectId,
         hydrated,
         projectLoaded,
@@ -1040,6 +1040,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
     );
 
     if (hydrationError) return <CanvasStorageError />;
+    if (restoreError) return <CanvasStorageError messageKey="canvas.projectRestoreFailed" onRetry={retryProjectRestore} />;
     if (!projectLoaded) return <CanvasRefreshShell />;
 
     return (

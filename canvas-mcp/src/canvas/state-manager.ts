@@ -6,7 +6,7 @@ import type { CanvasSnapshot } from "./types.js";
  */
 export class CanvasStateManager {
     private states = new Map<string, CanvasSnapshot>();
-    private revisions = new Map<string, number>();
+    private revision = 0;
     private activeClientId = "";
     private boundClientId = "";
 
@@ -15,11 +15,7 @@ export class CanvasStateManager {
         if (!snapshot || typeof snapshot !== "object") return;
 
         const state = snapshot as CanvasSnapshot;
-        const currentRev = (this.revisions.get(clientId) || 0) + 1;
-        this.revisions.set(clientId, currentRev);
-        (state as unknown as { revision: number }).revision = currentRev;
-
-        this.states.set(clientId, state);
+        this.states.set(clientId, { ...state, revision: ++this.revision });
 
         if (!this.activeClientId) {
             this.activeClientId = clientId;
@@ -39,14 +35,12 @@ export class CanvasStateManager {
 
     /** 获取当前客户端的状态 revision */
     getCurrentRevision(): number {
-        const targetId = this.boundClientId || this.activeClientId;
-        return targetId ? this.revisions.get(targetId) || 0 : 0;
+        return this.getCurrent()?.revision ?? 0;
     }
 
     /** 删除指定客户端的画布状态 */
     delete(clientId: string) {
         this.states.delete(clientId);
-        this.revisions.delete(clientId);
         if (this.boundClientId === clientId) {
             this.boundClientId = "";
         }
@@ -101,7 +95,6 @@ export class CanvasStateManager {
     /** 清空所有状态 */
     clear() {
         this.states.clear();
-        this.revisions.clear();
         this.activeClientId = "";
         this.boundClientId = "";
     }

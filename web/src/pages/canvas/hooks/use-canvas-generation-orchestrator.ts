@@ -95,7 +95,7 @@ export function useCanvasGenerationOrchestrator({
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const openConfigDialog = useConfigStore((state) => state.openConfigDialog);
 
-    const generateNodeRef = useRef<((nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => Promise<void>) | null>(null);
+    const generateNodeRef = useRef<((nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => Promise<boolean>) | null>(null);
     const generationRequestsRef = useRef(new Map<string, CanvasGenerationRequest>());
     const videoPollIdsRef = useRef(new Set<string>());
 
@@ -249,36 +249,27 @@ export function useCanvasGenerationOrchestrator({
     const handleGenerateNode = useCallback(
         async (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => {
             const sourceNode = nodesRef.current.find((node) => node.id === nodeId);
+            if (!sourceNode) return false;
             const generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode);
             if (!isAiConfigReady(generationConfig, generationConfig.model)) {
                 openConfigDialog(true);
-                return;
+                return false;
             }
 
             setRunningNodeId(nodeId);
             const runController = startGenerationRequest(nodeId, nodeId, nodeId);
-            const sourceTextContent = sourceNode?.type === CanvasNodeType.Text ? sourceNode.metadata?.content?.trim() || "" : "";
+            const sourceTextContent = sourceNode.type === CanvasNodeType.Text ? sourceNode.metadata?.content?.trim() || "" : "";
             const editingTextNode = mode === "text" && Boolean(sourceTextContent);
-            const generationContext = await hydrateNodeGenerationContext(
-                buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? t("canvas.projectPage.editTextPrompt", { source: sourceTextContent, prompt }) : prompt),
-            );
-            const effectivePrompt = generationContext.prompt.trim();
-            if (runController.signal.aborted) {
-                finishGenerationRequest(nodeId, runController);
-                setRunningNodeId(null);
-                return;
-            }
-            const markSourceStatus = sourceNode?.type !== CanvasNodeType.Image && !editingTextNode;
-            if (!effectivePrompt && (mode === "text" || mode === "audio")) {
-                finishGenerationRequest(nodeId, runController);
-                setRunningNodeId(null);
-                return;
-            }
+            const markSourceStatus = sourceNode.type !== CanvasNodeType.Image && !editingTextNode;
             let pendingChildIds: string[] = [];
-            if (markSourceStatus)
-                setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, ...(node.type === CanvasNodeType.Config ? {} : { prompt }), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
-
             try {
+                const generationContext = await hydrateNodeGenerationContext(
+                    buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? t("canvas.projectPage.editTextPrompt", { source: sourceTextContent, prompt }) : prompt),
+                );
+                const effectivePrompt = generationContext.prompt.trim();
+                if (runController.signal.aborted || (!effectivePrompt && (mode === "text" || mode === "audio"))) return false;
+                if (markSourceStatus)
+                    setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, ...(node.type === CanvasNodeType.Config ? {} : { prompt }), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
                 if (mode === "image") {
                     const count = getGenerationCount(generationConfig.count);
                     const isConfigNode = sourceNode?.type === CanvasNodeType.Config;
@@ -421,7 +412,7 @@ export function useCanvasGenerationOrchestrator({
                     if (rootId !== nodeId) finishGenerationRequest(rootId, controller);
                     if (controller.signal.aborted) {
                         setNodes((prev) => prev.map((node) => (node.id === nodeId && isConfigNode && node.metadata?.status === NODE_STATUS_LOADING ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_IDLE, errorDetails: undefined } } : node)));
-                        return;
+                        return false;
                     }
                     if (hasFailure) {
                         message.error(hasSuccess ? t("canvas.projectPage.partialFailed") : firstError || t("canvas.projectPage.generationFailed"));
@@ -435,7 +426,7 @@ export function useCanvasGenerationOrchestrator({
                                   : node,
                         ),
                     );
-                    return;
+                    return hasSuccess;
                 }
 
                 if (mode === "video") {
@@ -493,7 +484,7 @@ export function useCanvasGenerationOrchestrator({
                     } finally {
                         finishGenerationRequest(videoId, controller);
                     }
-                    return;
+                    return !controller.signal.aborted;
                 }
 
                 if (mode === "audio") {
@@ -524,7 +515,7 @@ export function useCanvasGenerationOrchestrator({
                     } finally {
                         finishGenerationRequest(audioId, controller);
                     }
-                    return;
+                    return !controller.signal.aborted;
                 }
 
                 const isConfigNode = sourceNode?.type === CanvasNodeType.Config;
@@ -618,7 +609,7 @@ export function useCanvasGenerationOrchestrator({
                     }),
                 );
                 if (rootId !== nodeId) finishGenerationRequest(rootId, controller);
-                if (controller.signal.aborted) return;
+                if (controller.signal.aborted) return false;
                 const completedTexts = results.filter((item): item is CanvasNodeText => item !== null && item.status === NODE_STATUS_SUCCESS);
                 const failedTexts = results.filter((item): item is CanvasNodeText => item !== null && item.status === NODE_STATUS_ERROR);
                 const firstText = completedTexts[0];
@@ -645,8 +636,9 @@ export function useCanvasGenerationOrchestrator({
                             : node;
                     }),
                 );
+                return Boolean(firstText);
             } catch (error) {
-                if (isGenerationCanceled(error)) return;
+                if (isGenerationCanceled(error)) return false;
                 const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
                 message.error(errorDetails);
                 setNodes((prev) =>
@@ -666,6 +658,7 @@ export function useCanvasGenerationOrchestrator({
                             : node,
                     ),
                 );
+                return false;
             } finally {
                 finishGenerationRequest(nodeId, runController);
                 setRunningNodeId(null);

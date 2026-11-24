@@ -42,18 +42,17 @@ node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core
 （在 Windows 用户可见配置中对应 `E:\Github\Awesome-Canvas\canvas-mcp\dist\index.js`，建议使用绝对路径以避免 npm 全局缓存导致的代码滞后）
 
 #### 选项 A：配置 OMP (Open Agent Platform)
-由于 OMP 用户配置（如 `~/.omp/agent/config.yml`）默认通常将 `mcp.enableProjectConfig` 设为 `false`，**请直接在全局用户级 MCP 配置中注册**：
+将示例保存到 OMP 的用户级配置 `~/.omp/agent/mcp.json`。如果已有 `mcpServers`，将 `awesome-canvas` 条目合并进去，保留其他服务器。
 
-在 OMP 的全局设置或 MCP 配置文件中添加 stdio server：
-```yaml
-mcp:
-  servers:
-    awesome-canvas:
-      command: "node"
-      args:
-        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
-        - "mcp"
-        - "--core"
+```json
+{
+  "mcpServers": {
+    "awesome-canvas": {
+      "command": "node",
+      "args": ["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]
+    }
+  }
+}
 ```
 
 #### 选项 B：配置 Antigravity（CLI / IDE / App）
@@ -123,7 +122,7 @@ agy mcp list
 | :--- | :--- | :--- |
 | 工具返回 `[NO_CANVAS]` | 浏览器未打开，或处于首页未进入具体画布工程 | 打开 `http://localhost:3000`，点击进入一个具体画布工程，保持标签页在前台或开启 |
 | MCP Server 启动失败或报错找不到模块 | 使用了 npx 旧缓存包或相对路径执行 | 切换为本地绝对路径：`node E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js mcp --core` |
-| OMP 无法识别到项目中的配置 | `~/.omp/agent/config.yml` 中 `mcp.enableProjectConfig: false` | 必须在 OMP 用户级全局配置文件中添加 `awesome-canvas` stdio server |
+| OMP 找不到 `awesome-canvas` | 当前 profile 的 `mcp.json` 未配置该条目，或 OMP 尚未重新加载 | 检查 `~/.omp/agent/mcp.json` 或当前 profile 的 `mcp.json`，运行 `/mcp reload` 后用 `/mcp list` 查看 |
 | Antigravity 能 list 工具但调用超时挂起 | 只启动了 stdio MCP 进程，未启动网关服务 | 必须在后台开启网关：`cd canvas-mcp && npm start`（监听 17371 端口） |
 | 画布上生成了重复的节点 | 外部 Agent 拆分调用了多次 `canvas_create_*` 零散工具 | 在 Agent 提示词中明确要求使用单次 `canvas_apply_ops` 批量原子写入 |
 

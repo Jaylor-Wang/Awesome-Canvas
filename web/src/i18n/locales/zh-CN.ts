@@ -333,6 +333,7 @@ export default {
         opening: "正在打开画布...",
         loading: "正在加载画布...",
         storageLoadFailed: "无法从浏览器存储加载画布工程。",
+        projectRestoreFailed: "无法恢复此画布工程。",
         retryStorageLoad: "重新加载",
         exportSelected: "导出选中",
         deleteSelected: "删除选中",

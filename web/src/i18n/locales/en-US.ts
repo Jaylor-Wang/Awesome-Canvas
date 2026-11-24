@@ -339,6 +339,7 @@ export default {
         opening: "Opening canvas...",
         loading: "Loading canvases...",
         storageLoadFailed: "Could not load canvas projects from browser storage.",
+        projectRestoreFailed: "Could not restore this canvas project.",
         retryStorageLoad: "Retry loading",
         exportSelected: "Export selected",
         deleteSelected: "Delete selected",

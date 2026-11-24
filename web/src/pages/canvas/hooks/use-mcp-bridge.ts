@@ -4,13 +4,13 @@ import { message } from "antd";
 
 import i18n from "@/i18n";
 import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
-import { isSiteTool, runSiteTool } from "@/lib/agent/agent-site-tools";
-import { connectCanvasBridge, disconnectCanvasBridge, discoverAgentConfig, postState, postToolResult, type BridgeToolCall } from "@/services/api/canvas-mcp";
+import { isSiteTool, runSiteTool, type TrackedGeneration } from "@/lib/agent/agent-site-tools";
+import { activateAgentClient, connectCanvasBridge, disconnectCanvasBridge, discoverAgentConfig, postState, postToolResult, type BridgeToolCall } from "@/services/api/canvas-mcp";
 import { useMcpStore } from "@/stores/use-mcp-store";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import type { CanvasConnection, CanvasNodeData, ContextMenuState, ViewportTransform } from "@/types/canvas";
 
-type GenerateNodeRef = RefObject<((nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => Promise<void>) | null>;
+type GenerateNodeRef = RefObject<((nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => Promise<boolean>) | null>;
 type GenerationOp = Extract<CanvasAgentOp, { type: "run_generation" }>;
 const CANVAS_NOT_READY = "[NO_CANVAS] Canvas project is still loading";
 
@@ -81,6 +81,7 @@ export function useMcpBridge(params: McpBridgeParams) {
     const clientIdRef = useRef<string>(typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `canvas-${Date.now()}`);
     const connectionRef = useRef<{ endpoint: string; token: string }>({ endpoint: DEFAULT_MCP_ENDPOINT, token: "" });
     const executedToolCallsRef = useRef<Set<string>>(new Set());
+    const generationsRef = useRef(new Map<string, TrackedGeneration>());
 
     // 组装当前最新画布快照
     const agentSnapshot = useMemo<CanvasAgentSnapshot>(
@@ -151,11 +152,19 @@ export function useMcpBridge(params: McpBridgeParams) {
                     continue;
                 }
                 const prompt = op.prompt?.trim() ? op.prompt : (target.metadata?.composerContent ?? target.metadata?.prompt ?? "");
+                const mode = op.mode || target.metadata?.generationMode || "image";
+                const task: TrackedGeneration = { status: "queued", kind: mode, prompt };
+                generationsRef.current.set(op.nodeId, task);
                 appliedOps.push({ ...receipt, success: true, status: "queued" });
-                queueMicrotask(() => {
-                    void generate(op.nodeId, op.mode || target.metadata?.generationMode || "image", prompt).catch((error: unknown) => {
-                        console.error("Failed to dispatch canvas generation", error);
-                    });
+                queueMicrotask(async () => {
+                    if (generationsRef.current.get(op.nodeId) !== task) return;
+                    task.status = "running";
+                    try {
+                        task.status = (await generate(op.nodeId, mode, prompt)) ? "succeeded" : "failed";
+                    } catch (error) {
+                        task.status = "failed";
+                        task.error = error instanceof Error ? error.message : String(error);
+                    }
                 });
             }
             appliedOps.sort((a, b) => a.index - b.index);
@@ -231,8 +240,8 @@ export function useMcpBridge(params: McpBridgeParams) {
                 if (!projectLoaded) throw new Error(CANVAS_NOT_READY);
                 if (isSiteTool(name)) {
                     const result = await runSiteTool(name, input || {}, navigate, {
-                        canvasSnapshot: snapshotRef.current,
-                        getCanvasSnapshot: () => snapshotRef.current,
+                        getCanvasSnapshot: () => ({ ...snapshotRef.current, nodes: nodesRef.current }),
+                        getTrackedGeneration: (nodeId) => generationsRef.current.get(nodeId),
                     });
                     await postToolResult(endpoint, token, clientId, { requestId, result });
                     return;
@@ -262,7 +271,7 @@ export function useMcpBridge(params: McpBridgeParams) {
                 await postToolResult(endpoint, token, clientId, { requestId, error: msg });
             }
         },
-        [applyAgentOps, navigate, projectLoaded],
+        [applyAgentOps, navigate, nodesRef, projectLoaded],
     );
 
     const handleToolCallRef = useRef(handleToolCall);
@@ -273,6 +282,15 @@ export function useMcpBridge(params: McpBridgeParams) {
         if (!projectLoaded) return;
         let disposed = false;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
+        let connected = false;
+        const generations = generationsRef.current;
+        const activateFocusedCanvas = () => {
+            if (disposed || !connected || document.visibilityState === "hidden" || !document.hasFocus()) return;
+            const { endpoint, token } = connectionRef.current;
+            void activateAgentClient(endpoint, token, clientIdRef.current);
+        };
+        window.addEventListener("focus", activateFocusedCanvas);
+        document.addEventListener("visibilitychange", activateFocusedCanvas);
 
         const scheduleRetry = (delayMs: number) => {
             if (disposed || retryTimer) return;
@@ -312,15 +330,18 @@ export function useMcpBridge(params: McpBridgeParams) {
                 onConnected: () => {
                     if (disposed) return;
                     opened = true;
+                    connected = true;
                     if (retryTimer) {
                         clearTimeout(retryTimer);
                         retryTimer = null;
                     }
                     setMcpState({ connected: true, clientCount: 1 });
                     void postState(endpoint, token, clientIdRef.current, snapshotRef.current);
+                    activateFocusedCanvas();
                 },
                 onDisconnected: (info) => {
                     if (disposed) return;
+                    connected = false;
                     setMcpState({ connected: false, clientCount: 0 });
                     // Token 被网关拒绝或首次握手即断开时清理缓存，下次重连重新拉取最新 token
                     if ((info?.code === 4401 || (!opened && usedCachedToken)) && typeof localStorage !== "undefined") {
@@ -340,6 +361,9 @@ export function useMcpBridge(params: McpBridgeParams) {
 
         return () => {
             disposed = true;
+            window.removeEventListener("focus", activateFocusedCanvas);
+            document.removeEventListener("visibilitychange", activateFocusedCanvas);
+            generations.clear();
             if (retryTimer) {
                 clearTimeout(retryTimer);
                 retryTimer = null;

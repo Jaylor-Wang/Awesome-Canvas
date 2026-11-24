@@ -106,6 +106,32 @@ test("相同 revision 的 canvas_get_state 返回 unchanged", async (t) => {
     assert.deepEqual(secondRead, { unchanged: true, revision });
 });
 
+test("WebSocket activation switches the write target and invalidates the prior canvas revision", async (t) => {
+    const session = new CanvasSession();
+    const connectSocket = (id: string) => {
+        const messages: Array<Record<string, unknown>> = [];
+        session.registerWsClient(id, { readyState: 1, send: (data: string) => messages.push(JSON.parse(data)) } as unknown as WebSocket);
+        t.after(() => session.unregisterWsClient(id));
+        session.handleWsMessage(id, JSON.stringify({ action: "state_sync", snapshot: snapshot(id) }));
+        return messages;
+    };
+    const first = connectSocket("first");
+    const second = connectSocket("second");
+    const previous = await session.callTool("canvas_get_state", {});
+    assert.equal(field(previous, "projectId"), "first");
+
+    session.handleWsMessage("second", JSON.stringify({ action: "activate" }));
+    const current = await session.callTool("canvas_get_state", { revision: field(previous, "revision") });
+    assert.equal(field(current, "projectId"), "second");
+    assert.notEqual(field(current, "revision"), field(previous, "revision"));
+    const write = session.callTool("canvas_create_text_node", { text: "Current canvas" });
+    assert.equal(first.length, 1);
+    const request = second.find(({ action }) => action === "tool_call");
+    assert.ok(request);
+    session.resolveResult("second", { requestId: String(request.requestId), result: { ok: true } });
+    assert.deepEqual(await write, { ok: true });
+});
+
 test("canvas_get_state 支持 nodeTypes 投影过滤与 summaryOnly 概览", async (t) => {
     const session = new CanvasSession();
     const first = connect(session, "first");

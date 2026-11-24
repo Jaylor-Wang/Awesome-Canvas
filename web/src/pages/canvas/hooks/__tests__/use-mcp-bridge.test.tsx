@@ -25,6 +25,7 @@ vi.mock("antd", () => ({
 vi.mock("@/stores/canvas/use-canvas-store", () => ({ useCanvasStore: vi.fn() }));
 
 vi.mock("@/services/api/canvas-mcp", () => ({
+    activateAgentClient: vi.fn().mockResolvedValue(true),
     connectCanvasBridge: vi.fn(),
     disconnectCanvasBridge: vi.fn(),
     discoverAgentConfig: vi.fn().mockResolvedValue({ token: "test-token" }),
@@ -65,7 +66,7 @@ describe("useMcpBridge", () => {
         connectionsRef = { current: [...initialConnections] };
         selectedNodeIdsRef = { current: new Set(selectedNodeIds) };
         viewportRef = { current: { ...initialViewport } };
-        generateNodeRef = { current: vi.fn().mockResolvedValue(undefined) };
+        generateNodeRef = { current: vi.fn().mockResolvedValue(true) };
 
         setNodes = vi.fn((update) => {
             if (typeof update === "function") {
@@ -165,6 +166,27 @@ describe("useMcpBridge", () => {
         if (!callbacks || typeof callbacks === "function") throw new Error("Expected bridge callbacks");
         act(() => callbacks.onConnected?.());
         expect(canvasMcpApi.postState).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), expect.objectContaining({ nodes: initialNodes }));
+    });
+
+    it("activates only a focused, connected canvas and removes the focus listener on unmount", async () => {
+        const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+        try {
+            const { unmount } = setupBridge();
+            await act(async () => {});
+            const callbacks = vi.mocked(canvasMcpApi.connectCanvasBridge).mock.lastCall?.[3];
+            if (!callbacks || typeof callbacks === "function") throw new Error("Expected bridge callbacks");
+            act(() => callbacks.onConnected?.({ clientId: "test" }));
+            expect(canvasMcpApi.activateAgentClient).not.toHaveBeenCalled();
+            focus.mockReturnValue(true);
+            window.dispatchEvent(new Event("focus"));
+            expect(canvasMcpApi.activateAgentClient).toHaveBeenCalledOnce();
+            expect(vi.mocked(canvasMcpApi.postState).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(canvasMcpApi.activateAgentClient).mock.invocationCallOrder[0]!);
+            unmount();
+            window.dispatchEvent(new Event("focus"));
+            expect(canvasMcpApi.activateAgentClient).toHaveBeenCalledOnce();
+        } finally {
+            focus.mockRestore();
+        }
     });
 
     it("should mount canvas context to useMcpStore on render", () => {
@@ -436,6 +458,41 @@ describe("useMcpBridge", () => {
         });
 
         expect(generateNodeRef.current).toHaveBeenCalledWith("node-1", "text", "Generate novel prompt");
+    });
+
+    it("waits for every queued generation regardless of status response limit", async () => {
+        vi.useFakeTimers();
+        try {
+            const first = Promise.withResolvers<boolean>();
+            const second = Promise.withResolvers<boolean>();
+            generateNodeRef.current.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+            const { result } = setupBridge();
+            await act(async () => {});
+            const callbacks = vi.mocked(canvasMcpApi.connectCanvasBridge).mock.lastCall?.[3];
+            if (!callbacks || typeof callbacks === "function") throw new Error("Expected bridge callbacks");
+            act(() => {
+                result.current.applyAgentOps([
+                    { type: "run_generation", nodeId: "node-1" },
+                    { type: "run_generation", nodeId: "node-2" },
+                ]);
+                callbacks.onToolCall?.({ requestId: "wait", name: "generation_get_status", input: { nodeIds: ["node-1", "node-2"], wait: true, limit: 1 } });
+            });
+            await act(async () => {
+                first.resolve(true);
+                await vi.advanceTimersByTimeAsync(500);
+            });
+            expect(canvasMcpApi.postToolResult).not.toHaveBeenCalled();
+            await act(async () => {
+                second.resolve(false);
+                await vi.advanceTimersByTimeAsync(500);
+            });
+            expect(canvasMcpApi.postToolResult).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), {
+                requestId: "wait",
+                result: expect.objectContaining({ total: 2, timedOut: false, summary: { idle: 0, queued: 0, running: 0, succeeded: 1, failed: 1 }, tasks: [expect.objectContaining({ id: "node-1" })] }),
+            });
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("should trigger connectCanvasBridge and update MCP status", async () => {

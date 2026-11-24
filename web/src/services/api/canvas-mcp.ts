@@ -67,6 +67,7 @@ export function connectCanvasBridge(endpoint: string, token: string, clientId: s
         };
 
         ws.onmessage = (event) => {
+            if (activeBridgeSocket !== ws) return;
             try {
                 const data = JSON.parse(String(event.data || "{}")) as {
                     action?: string;
@@ -164,6 +165,14 @@ export async function postState(endpoint: string, token: string, clientId: strin
 }
 
 export async function activateAgentClient(endpoint: string, token: string, clientId: string) {
+    if (activeBridgeSocket?.readyState === WebSocket.OPEN) {
+        try {
+            activeBridgeSocket.send(JSON.stringify({ action: "activate" }));
+            return true;
+        } catch {
+            // Fall back to the HTTP endpoint if the socket is closing.
+        }
+    }
     try {
         const response = await fetch(`${endpoint}/canvas/activate?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`, { method: "POST" });
         return response.ok;

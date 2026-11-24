@@ -68,6 +68,7 @@ export class CanvasSession {
                 this.updateState(data.snapshot, clientId);
             }
         });
+        this.wsBridge.onMessage("activate", (clientId) => this.activateClient(clientId));
         this.wsBridge.onMessage("tool_result", (clientId, data) => {
             const payload: { requestId?: string; error?: string; result?: unknown } = {
                 requestId: String(data.requestId || ""),
@@ -87,13 +88,14 @@ export class CanvasSession {
     }
 
     private handleClientDisconnect(clientId: string) {
+        const wasActive = this.stateManager.getActiveClientId() === clientId;
         this.clientFocusOrder.delete(clientId);
         this.stateManager.delete(clientId);
         this.toolDispatcher.clearClient(clientId);
-        if (this.stateManager.getActiveClientId() === clientId) {
-            const allClients = [...this.wsBridge.getClientIds(), ...this.sseBridge.getClientIds()];
-            const remaining = allClients.sort((a, b) => (this.clientFocusOrder.get(b) || 0) - (this.clientFocusOrder.get(a) || 0))[0] || "";
-            this.stateManager.setActive(remaining);
+        if (wasActive) {
+            const remaining = this.stateManager.getClientIds().filter((id) => this.hasClient(id));
+            remaining.sort((a, b) => (this.clientFocusOrder.get(b) || 0) - (this.clientFocusOrder.get(a) || 0));
+            if (remaining[0]) this.stateManager.setActive(remaining[0]);
         }
     }
 
@@ -145,7 +147,6 @@ export class CanvasSession {
     /** 注册新的 WebSocket 客户端。 */
     registerWsClient(clientId: string, ws: WebSocket) {
         this.wsBridge.register(clientId, ws, AGENT_PROTOCOL_VERSION);
-        this.setFocus(clientId);
     }
 
     /** 注销 WebSocket 客户端。 */

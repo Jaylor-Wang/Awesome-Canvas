@@ -89,17 +89,17 @@ agy mcp list
 （或在 `agy` 交互界面中输入 `/mcp` 查看实时状态。）
 
 ### 2. OMP (Open Agent Platform)
-由于 OMP 用户配置（`~/.omp/agent/config.yml`）默认通常将 `mcp.enableProjectConfig` 设为 `false`，请直接在 OMP 用户级全局配置文件中添加：
+将示例保存到 OMP 的用户级配置 `~/.omp/agent/mcp.json`。如果已有 `mcpServers`，将 `awesome-canvas` 条目合并进去，保留其他服务器。
 
-```yaml
-mcp:
-  servers:
-    awesome-canvas:
-      command: "node"
-      args:
-        - "E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js"
-        - "mcp"
-        - "--core"
+```json
+{
+  "mcpServers": {
+    "awesome-canvas": {
+      "command": "node",
+      "args": ["E:/Github/Awesome-Canvas/canvas-mcp/dist/index.js", "mcp", "--core"]
+    }
+  }
+}
 ```
 
 ---
