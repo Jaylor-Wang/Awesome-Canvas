@@ -54,7 +54,7 @@ import { getInputSummary, hasResumableVideoTask, isAudioFile } from "@/lib/canva
 import { getNodeDefinition, useNodeRegistryVersion } from "@/lib/canvas/node-registry";
 import { registerBuiltinNodes } from "@/components/canvas/nodes/builtin-nodes";
 import { CanvasRefreshShell } from "@/components/canvas/canvas-refresh-shell";
-import { CanvasStorageError } from "@/components/canvas/canvas-storage-error";
+import { CanvasSaveError, CanvasStorageError } from "@/components/canvas/canvas-storage-error";
 import { CanvasTopBar } from "@/components/canvas/canvas-top-bar";
 import { ConnectionCreateMenu, NodeCreateMenu } from "@/components/canvas/canvas-create-menus";
 import { CanvasNodeType, type CanvasAssistantImage, type CanvasConnection, type CanvasNodeData, type Position, type ViewportTransform } from "@/types/canvas";
@@ -144,7 +144,6 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
         pendingConnectionCreate,
         contextMenu,
         nodeCreatePosition,
-        runningNodeId,
         isMiniMapOpen,
         backgroundMode,
         showImageInfo,
@@ -194,7 +193,6 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
         setSelectionBox,
         setContextMenu,
         setNodeCreatePosition,
-        setRunningNodeId,
         setIsMiniMapOpen,
         setBackgroundMode,
         setShowImageInfo,
@@ -261,22 +259,22 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
         [cleanupAssetImages, historyRef, lastHistoryRef],
     );
 
-    const { generateNodeRef, handleGenerateNode, handleRetryNode, retryBatchImage, generateImageFromTextNode, generateAngleNode, maskEditImageNode, confirmStopGeneration, pollVideoNodeTask } = useCanvasGenerationOrchestrator({
-        nodesRef,
-        connectionsRef,
-        setNodes,
-        setConnections,
-        setSelectedNodeIds,
-        setSelectedConnectionId,
-        setDialogNodeId,
-        setExpandedBatchNodeIds,
-        setRunningNodeId,
-        setAngleNodeId,
-        setMaskEditNodeId,
-        modal,
-        message,
-        t,
-    });
+    const { generationTasks, getGenerationTask, isGenerationActive, removeGenerationNodes, handleGenerateNode, handleRetryNode, retryBatchImage, generateImageFromTextNode, generateAngleNode, maskEditImageNode, confirmStopGeneration, pollVideoNodeTask } =
+        useCanvasGenerationOrchestrator({
+            nodesRef,
+            connectionsRef,
+            setNodes,
+            setConnections,
+            setSelectedNodeIds,
+            setSelectedConnectionId,
+            setDialogNodeId,
+            setExpandedBatchNodeIds,
+            setAngleNodeId,
+            setMaskEditNodeId,
+            modal,
+            message,
+            t,
+        });
     const handleMissingProject = useCallback(() => {
         navigate("/canvas", { replace: true });
     }, [navigate]);
@@ -432,8 +430,9 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
         connectionsRef,
         selectedNodeIdsRef,
         viewportRef,
-        historyPausedRef,
-        generateNodeRef,
+        generateNode: handleGenerateNode,
+        getGenerationTask,
+        removeGenerationNodes,
         commitHistoryChange: commitAtomicChange,
         undoCanvas,
         canUndo: historyState.canUndo,
@@ -490,7 +489,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
         setUpscaleNodeId,
         setAngleNodeId,
         setPreviewNodeId,
-        setRunningNodeId,
+        removeGenerationNodes,
         setReferencePickerNodeId,
         setExpandedBatchNodeIds,
         setContextMenu,
@@ -929,12 +928,12 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
     const handleNodeRetry = useCallback(
         (node: CanvasNodeData) => {
             if (node.type === CanvasNodeType.Text && (node.metadata?.textCount || 1) > 1) {
-                void generateNodeRef.current?.(node.id, "text", node.metadata?.prompt || "");
+                void handleGenerateNode(node.id, "text", node.metadata?.prompt || "");
                 return;
             }
             void handleRetryNode(node);
         },
-        [generateNodeRef, handleRetryNode],
+        [handleGenerateNode, handleRetryNode],
     );
     const handleNodeContextMenu = useCallback(
         (event: ReactMouseEvent, nodeId: string) => {
@@ -988,7 +987,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
                 <CanvasNodePromptPanel
                     node={panelNode}
                     nodes={nodes}
-                    isRunning={runningNodeId === panelNode.id}
+                    isRunning={isGenerationActive(generationTasks.get(panelNode.id))}
                     mentionReferences={mentionReferencesByNodeId.get(panelNode.id) || EMPTY_REFERENCES}
                     connectedNodes={connectedNodesByNodeId.get(panelNode.id) || []}
                     onPromptChange={handleNodePromptChange}
@@ -1012,8 +1011,9 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
             handleGenerateNode,
             handleNodePromptChange,
             mentionReferencesByNodeId,
+            generationTasks,
+            isGenerationActive,
             nodes,
-            runningNodeId,
             setDialogNodeId,
             setNodeImageSettingsOpen,
             setToolbarNodeId,
@@ -1025,7 +1025,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
         (contentNode: CanvasNodeData) => (
             <CanvasConfigNodePanel
                 node={contentNode}
-                isRunning={runningNodeId === contentNode.id}
+                isRunning={isGenerationActive(generationTasks.get(contentNode.id))}
                 inputSummary={getInputSummary(configInputsById.get(contentNode.id) || [])}
                 onConfigChange={handleConfigNodeChange}
                 onComposerToggle={() => setDialogNodeId((current) => (current === contentNode.id ? null : contentNode.id))}
@@ -1036,7 +1036,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
                 }}
             />
         ),
-        [configInputsById, confirmStopGeneration, handleConfigNodeChange, handleGenerateNode, nodesRef, runningNodeId, setDialogNodeId],
+        [configInputsById, confirmStopGeneration, generationTasks, handleConfigNodeChange, handleGenerateNode, isGenerationActive, nodesRef, setDialogNodeId],
     );
 
     if (hydrationError) return <CanvasStorageError />;
@@ -1067,6 +1067,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
                     onRedo={redoCanvas}
                 />
 
+                <CanvasSaveError className="pointer-events-auto absolute inset-x-2 top-16 z-50 mx-auto w-fit max-w-[calc(100%-1rem)]" />
                 <AwesomeCanvas
                     containerRef={containerRef}
                     viewport={viewport}

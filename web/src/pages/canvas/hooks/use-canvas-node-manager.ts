@@ -48,7 +48,7 @@ export interface CanvasNodeManagerParams {
     setUpscaleNodeId: React.Dispatch<React.SetStateAction<string | null>>;
     setAngleNodeId: React.Dispatch<React.SetStateAction<string | null>>;
     setPreviewNodeId: React.Dispatch<React.SetStateAction<string | null>>;
-    setRunningNodeId: React.Dispatch<React.SetStateAction<string | null>>;
+    removeGenerationNodes: (ids: Iterable<string>) => void;
     setReferencePickerNodeId: React.Dispatch<React.SetStateAction<string | null>>;
     setExpandedBatchNodeIds: React.Dispatch<React.SetStateAction<Set<string>>>;
     setContextMenu: React.Dispatch<React.SetStateAction<ContextMenuState | null>>;
@@ -88,7 +88,7 @@ export function useCanvasNodeManager({
     setUpscaleNodeId,
     setAngleNodeId,
     setPreviewNodeId,
-    setRunningNodeId,
+    removeGenerationNodes,
     setReferencePickerNodeId,
     setExpandedBatchNodeIds,
     setContextMenu,
@@ -155,7 +155,7 @@ export function useCanvasNodeManager({
             setMaskEditNodeId((current) => (current && allIds.has(current) ? null : current));
             setAngleNodeId((current) => (current && allIds.has(current) ? null : current));
             setPreviewNodeId((current) => (current && allIds.has(current) ? null : current));
-            setRunningNodeId((current) => (current && allIds.has(current) ? null : current));
+            removeGenerationNodes(allIds);
             setReferencePickerNodeId((current) => (current && allIds.has(current) ? null : current));
             setExpandedBatchNodeIds((current) => new Set([...current].filter((nodeId) => !allIds.has(nodeId))));
             setContextMenu((current) => (current?.type === "node" && allIds.has(current.nodeId) ? null : current));
@@ -178,7 +178,7 @@ export function useCanvasNodeManager({
             setNodes,
             setPreviewNodeId,
             setReferencePickerNodeId,
-            setRunningNodeId,
+            removeGenerationNodes,
             setSelectedConnectionId,
             setSelectedNodeIds,
             setToolbarNodeId,
@@ -240,11 +240,11 @@ export function useCanvasNodeManager({
         setMaskEditNodeId(null);
         setAngleNodeId(null);
         setPreviewNodeId(null);
-        setRunningNodeId(null);
+        removeGenerationNodes(nodesRef.current.map(({ id }) => id));
         deselectCanvas();
         setClearConfirmOpen(false);
         cleanupCanvasFiles({ projectId, nodes: [], chatSessions: [] });
-    }, [cleanupCanvasFiles, deselectCanvas, projectId, setAngleNodeId, setClearConfirmOpen, setConnections, setCropNodeId, setInfoNodeId, setMaskEditNodeId, setNodes, setPreviewNodeId, setRunningNodeId]);
+    }, [cleanupCanvasFiles, deselectCanvas, projectId, setAngleNodeId, setClearConfirmOpen, setConnections, setCropNodeId, setInfoNodeId, setMaskEditNodeId, setNodes, setPreviewNodeId, nodesRef, removeGenerationNodes]);
 
     // 复制单节点副本
     const duplicateNode = useCallback(
@@ -534,47 +534,51 @@ export function useCanvasNodeManager({
     );
 
     const saveNodeAsset = useCallback(
-        async (node: CanvasNodeData) => {
-            if (node.type === CanvasNodeType.Text) {
-                const content = node.metadata?.content?.trim();
-                if (!content) return message.error(t("canvas.projectPage.noTextToSave"));
-                addAsset({ kind: "text", title: node.metadata?.prompt?.slice(0, 24) || t("canvas.projectPage.canvasText"), coverUrl: "", tags: [], source: "Canvas", data: { content }, metadata: { source: "canvas", nodeId: node.id } });
-                message.success(t("common.addedToAssets"));
-                return;
-            }
-            if (node.type === CanvasNodeType.Video) {
-                if (!node.metadata?.content) return message.error(t("canvas.projectPage.noVideoToSave"));
+        (node: CanvasNodeData) => {
+            try {
+                if (node.type === CanvasNodeType.Text) {
+                    const content = node.metadata?.content?.trim();
+                    if (!content) return message.error(t("canvas.projectPage.noTextToSave"));
+                    addAsset({ kind: "text", title: node.metadata?.prompt?.slice(0, 24) || t("canvas.projectPage.canvasText"), coverUrl: "", tags: [], source: "Canvas", data: { content }, metadata: { source: "canvas", nodeId: node.id } });
+                    message.success(t("common.addedToAssets"));
+                    return;
+                }
+                if (node.type === CanvasNodeType.Video) {
+                    if (!node.metadata?.content) return message.error(t("canvas.projectPage.noVideoToSave"));
+                    addAsset({
+                        kind: "video",
+                        title: node.metadata?.prompt?.slice(0, 24) || t("canvas.projectPage.canvasVideo"),
+                        coverUrl: "",
+                        tags: [],
+                        source: "Canvas",
+                        data: { url: node.metadata.content, storageKey: node.metadata.storageKey, width: node.width, height: node.height, bytes: node.metadata.bytes || 0, mimeType: node.metadata.mimeType || "video/mp4" },
+                        metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
+                    });
+                    message.success(t("common.addedToAssets"));
+                    return;
+                }
+                if (!node.metadata?.content) return message.error(t("canvas.projectPage.noImageToSave"));
+                const dataUrl = node.metadata.storageKey ? "" : node.metadata.content;
                 addAsset({
-                    kind: "video",
-                    title: node.metadata?.prompt?.slice(0, 24) || t("canvas.projectPage.canvasVideo"),
-                    coverUrl: "",
+                    kind: "image",
+                    title: node.metadata?.prompt?.slice(0, 24) || t("canvas.projectPage.canvasImage"),
+                    coverUrl: node.metadata.content,
                     tags: [],
                     source: "Canvas",
-                    data: { url: node.metadata.content, storageKey: node.metadata.storageKey, width: node.width, height: node.height, bytes: node.metadata.bytes || 0, mimeType: node.metadata.mimeType || "video/mp4" },
+                    data: {
+                        dataUrl,
+                        storageKey: node.metadata.storageKey,
+                        width: node.metadata.naturalWidth || node.width,
+                        height: node.metadata.naturalHeight || node.height,
+                        bytes: node.metadata.bytes || getDataUrlByteSize(dataUrl),
+                        mimeType: node.metadata.mimeType || "image/png",
+                    },
                     metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
                 });
                 message.success(t("common.addedToAssets"));
-                return;
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : t("assets.storageLoadFailed"));
             }
-            if (!node.metadata?.content) return message.error(t("canvas.projectPage.noImageToSave"));
-            const dataUrl = node.metadata.storageKey ? "" : node.metadata.content;
-            addAsset({
-                kind: "image",
-                title: node.metadata?.prompt?.slice(0, 24) || t("canvas.projectPage.canvasImage"),
-                coverUrl: node.metadata.content,
-                tags: [],
-                source: "Canvas",
-                data: {
-                    dataUrl,
-                    storageKey: node.metadata.storageKey,
-                    width: node.metadata.naturalWidth || node.width,
-                    height: node.metadata.naturalHeight || node.height,
-                    bytes: node.metadata.bytes || getDataUrlByteSize(dataUrl),
-                    mimeType: node.metadata.mimeType || "image/png",
-                },
-                metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
-            });
-            message.success(t("common.addedToAssets"));
         },
         [addAsset, message, t],
     );

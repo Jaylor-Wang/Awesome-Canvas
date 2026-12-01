@@ -29,6 +29,7 @@ export type CanvasDeletedProject = {
 type CanvasStore = {
     hydrated: boolean;
     hydrationError: Error | null;
+    persistError: Error | null;
     projects: CanvasProject[];
     deletedProjects: CanvasDeletedProject[];
     createProject: (title?: string) => string;
@@ -123,10 +124,15 @@ function commitPendingPersistNow(): Promise<void> {
             const stored = current ? (JSON.parse(current) as StorageValue<PersistedCanvasState>) : { state: emptyPersistedState };
             return JSON.stringify({ state: changes.reduce((state, apply) => apply(state), stored.state), version });
         })
+        .then(() => {
+            if (!pendingChanges.length && useCanvasStore.getState().persistError) useCanvasStore.setState({ persistError: null });
+        })
         .catch((error: unknown) => {
             pendingChanges = [...changes, ...pendingChanges];
-            console.error("Failed to persist canvas projects", error);
-            throw error;
+            const persistError = error instanceof Error ? error : new Error("Failed to persist canvas projects", { cause: error });
+            useCanvasStore.setState({ persistError });
+            console.error("Failed to persist canvas projects", persistError);
+            throw persistError;
         })
         .finally(() => {
             activeWrite = null;
@@ -134,8 +140,7 @@ function commitPendingPersistNow(): Promise<void> {
     return activeWrite;
 }
 
-/** 立即刷盘所有待持久化的画布数据（同步排空页面层缓冲，并立刻启动单次落盘写入） */
-export function flushPendingCanvasPersist(): Promise<void> {
+export function flushCanvasPageEdits() {
     for (const listener of beforeFlushListeners) {
         try {
             listener();
@@ -143,6 +148,11 @@ export function flushPendingCanvasPersist(): Promise<void> {
             // Keep flushing remaining listeners and pending store state even if one hook throws.
         }
     }
+}
+
+/** 立即刷盘所有待持久化的画布数据（同步排空页面层缓冲，并立刻启动单次落盘写入） */
+export function flushPendingCanvasPersist(): Promise<void> {
+    flushCanvasPageEdits();
     return commitPendingPersistNow();
 }
 
@@ -202,6 +212,7 @@ export const useCanvasStore = create<CanvasStore>()(
             (set, get) => ({
                 hydrated: false,
                 hydrationError: null,
+                persistError: null,
                 projects: [],
                 deletedProjects: [],
                 createProject: (title = i18n.t("canvas.project.untitled")) => {

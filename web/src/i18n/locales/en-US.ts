@@ -182,6 +182,8 @@ export default {
     },
     assets: {
         title: "My Assets",
+        storageLoading: "Loading the asset library.",
+        storageLoadFailed: "Could not load the asset library from browser storage.",
         description: "Save frequently used text and images, then find them quickly by type, title, or tag.",
         search: "Search titles, content, tags, or sources",
         type: "Type",
@@ -341,6 +343,8 @@ export default {
         storageLoadFailed: "Could not load canvas projects from browser storage.",
         projectRestoreFailed: "Could not restore this canvas project.",
         retryStorageLoad: "Retry loading",
+        storageSaveFailed: "Canvas changes are unsaved and may be lost if you close the page.",
+        retryStorageSave: "Retry saving",
         exportSelected: "Export selected",
         deleteSelected: "Delete selected",
         deleteAll: "Delete all",

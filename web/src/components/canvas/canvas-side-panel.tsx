@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 import { uploadMediaFile } from "@/services/file-storage";
 import { previewUrlFor, subscribeImagePreviews, getImagePreviewRevision, uploadImage } from "@/services/image-storage";
 import { useCopyText } from "@/hooks/use-copy-text";
-import { useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
+import { retryAssetHydration, useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
+import { CanvasStorageError } from "./canvas-storage-error";
 import { usePromptTemplateStore, type PromptTemplate, type PromptTemplateType } from "@/stores/use-prompt-template-store";
 import { CANVAS_SIDE_PANEL_MAX_WIDTH, CANVAS_SIDE_PANEL_MIN_WIDTH, CANVAS_SIDE_PANEL_MOTION_MS, useCanvasSidePanelStore } from "@/stores/use-canvas-side-panel-store";
 import { useThemeStore } from "@/stores/use-theme-store";
@@ -348,6 +349,8 @@ const CanvasAssetsTab = memo(function CanvasAssetsTab({ onInsert, theme }: { onI
     const { message } = App.useApp();
     const { t } = useTranslation();
     const assets = useAssetStore((state) => state.assets);
+    const hydrated = useAssetStore((state) => state.hydrated);
+    const hydrationError = useAssetStore((state) => state.hydrationError);
     const addAsset = useAssetStore((state) => state.addAsset);
     const removeAsset = useAssetStore((state) => state.removeAsset);
     const [keyword, setKeyword] = useState("");
@@ -406,6 +409,14 @@ const CanvasAssetsTab = memo(function CanvasAssetsTab({ onInsert, theme }: { onI
             if (fileInputRef.current) fileInputRef.current.value = "";
         }
     };
+
+    if (hydrationError) return <CanvasStorageError messageKey="assets.storageLoadFailed" onRetry={retryAssetHydration} />;
+    if (!hydrated)
+        return (
+            <p className="p-3 text-sm text-muted-foreground" role="status">
+                {t("assets.storageLoading")}
+            </p>
+        );
 
     return (
         <div className="flex h-full flex-col">

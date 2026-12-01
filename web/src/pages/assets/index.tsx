@@ -9,7 +9,8 @@ import { formatBytes, readFileAsDataUrl } from "@/lib/image-utils";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob, getImagePreviewRevision, subscribeImagePreviews, uploadImage } from "@/services/image-storage";
 import { cn } from "@/lib/utils";
-import { assetCoverUrl, useAssetStore, type Asset, type AssetKind, type ImageAsset } from "@/stores/use-asset-store";
+import { assetCoverUrl, retryAssetHydration, useAssetStore, type Asset, type AssetKind, type ImageAsset } from "@/stores/use-asset-store";
+import { CanvasStorageError } from "@/components/canvas/canvas-storage-error";
 import { useLocalDirectoryStore } from "@/stores/use-local-directory-store";
 import { exportAssets, readAssetPackage } from "./asset-transfer";
 
@@ -35,6 +36,8 @@ export default function AssetsPage() {
     const coverInputRef = useRef<HTMLInputElement>(null);
     const imageInputRef = useRef<HTMLInputElement>(null);
     const assetInputRef = useRef<HTMLInputElement>(null);
+    const hydrated = useAssetStore((state) => state.hydrated);
+    const hydrationError = useAssetStore((state) => state.hydrationError);
     const assets = useAssetStore((state) => state.assets);
     const addAsset = useAssetStore((state) => state.addAsset);
     const updateAsset = useAssetStore((state) => state.updateAsset);
@@ -204,6 +207,14 @@ export default function AssetsPage() {
         message.success(t("assets.deleted"));
         setDeletingAsset(null);
     };
+
+    if (hydrationError) return <CanvasStorageError messageKey="assets.storageLoadFailed" onRetry={retryAssetHydration} />;
+    if (!hydrated)
+        return (
+            <main className="flex h-full items-center justify-center text-sm text-muted-foreground" role="status">
+                {t("assets.storageLoading")}
+            </main>
+        );
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-stone-900 dark:text-stone-100">

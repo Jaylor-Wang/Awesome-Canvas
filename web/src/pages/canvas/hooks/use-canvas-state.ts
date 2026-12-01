@@ -58,7 +58,6 @@ export type CanvasState = {
     angleNodeId: string | null;
     previewNodeId: string | null;
     previewImageId: string | null;
-    runningNodeId: string | null;
     referencePickerNodeId: string | null;
     expandedBatchNodeIds: Set<string>;
 
@@ -115,7 +114,6 @@ export type CanvasStateSetters = {
     setAngleNodeId: React.Dispatch<React.SetStateAction<string | null>>;
     setPreviewNodeId: React.Dispatch<React.SetStateAction<string | null>>;
     setPreviewImageId: React.Dispatch<React.SetStateAction<string | null>>;
-    setRunningNodeId: React.Dispatch<React.SetStateAction<string | null>>;
     setReferencePickerNodeId: React.Dispatch<React.SetStateAction<string | null>>;
     setExpandedBatchNodeIds: React.Dispatch<React.SetStateAction<Set<string>>>;
 
@@ -177,7 +175,6 @@ export function useCanvasState() {
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
     const [previewImageId, setPreviewImageId] = useState<string | null>(null);
-    const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
     const [referencePickerNodeId, setReferencePickerNodeId] = useState<string | null>(null);
     const [expandedBatchNodeIds, setExpandedBatchNodeIds] = useState<Set<string>>(() => new Set());
 
@@ -279,7 +276,6 @@ export function useCanvasState() {
         angleNodeId,
         previewNodeId,
         previewImageId,
-        runningNodeId,
         referencePickerNodeId,
         expandedBatchNodeIds,
         isNodeDragging,
@@ -328,7 +324,6 @@ export function useCanvasState() {
             setAngleNodeId,
             setPreviewNodeId,
             setPreviewImageId,
-            setRunningNodeId,
             setReferencePickerNodeId,
             setExpandedBatchNodeIds,
             setIsNodeDragging,

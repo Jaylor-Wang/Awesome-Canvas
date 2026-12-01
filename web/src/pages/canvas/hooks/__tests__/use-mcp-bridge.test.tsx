@@ -3,6 +3,12 @@ import { renderHook, act } from "@testing-library/react";
 import { useCanvasHistory } from "../use-canvas-history";
 import { useCanvasState } from "../use-canvas-state";
 import { useMcpBridge } from "../use-mcp-bridge";
+import { createCanvasGenerationRuns } from "@/lib/canvas/canvas-generation-runs";
+import type { CanvasGenerationMode } from "@/types/canvas";
+import { useCanvasGenerationOrchestrator } from "../use-canvas-generation-orchestrator";
+import { requestGeneration } from "@/services/api/image";
+import { uploadImage } from "@/services/image-storage";
+import type { MessageInstance } from "antd/es/message/interface";
 import { useMcpStore } from "../../../../stores/use-mcp-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasConnection, type ViewportTransform } from "../../../../types/canvas";
 import { createMockNode, createMockConnection, createMockViewport } from "../../../../test/helpers";
@@ -23,6 +29,17 @@ vi.mock("antd", () => ({
 }));
 
 vi.mock("@/stores/canvas/use-canvas-store", () => ({ useCanvasStore: vi.fn() }));
+vi.mock("@/stores/use-config-store", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/stores/use-config-store")>();
+    const config = { ...actual.defaultConfig, model: "test-model", count: "1" };
+    return {
+        ...actual,
+        useEffectiveConfig: () => config,
+        useConfigStore: (select: (state: { isAiConfigReady: () => boolean }) => unknown) => select({ isAiConfigReady: () => true }),
+    };
+});
+vi.mock("@/services/api/image", () => ({ requestGeneration: vi.fn() }));
+vi.mock("@/services/image-storage", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/services/image-storage")>()), uploadImage: vi.fn() }));
 
 vi.mock("@/services/api/canvas-mcp", () => ({
     activateAgentClient: vi.fn().mockResolvedValue(true),
@@ -43,7 +60,21 @@ describe("useMcpBridge", () => {
     let connectionsRef: { current: CanvasConnection[] };
     let selectedNodeIdsRef: { current: Set<string> };
     let viewportRef: { current: ViewportTransform };
-    let generateNodeRef: { current: ReturnType<typeof vi.fn> };
+    let executeGeneration: ReturnType<typeof vi.fn<() => Promise<boolean>>>;
+    let generationRuns: ReturnType<typeof createCanvasGenerationRuns>;
+
+    const generateNode = (nodeId: string, mode: CanvasGenerationMode, prompt: string, queued: boolean) =>
+        generationRuns.run(
+            nodeId,
+            mode,
+            prompt,
+            () => executeGeneration(),
+            () => {},
+            "Canceled",
+            queued,
+        );
+    const getGenerationTask = (id: string) => generationRuns.get(id);
+    const removeGenerationNodes = (ids: Iterable<string>) => generationRuns.remove(ids, "Canceled");
 
     let setNodes: ReturnType<typeof vi.fn>;
     let setConnections: ReturnType<typeof vi.fn>;
@@ -66,7 +97,8 @@ describe("useMcpBridge", () => {
         connectionsRef = { current: [...initialConnections] };
         selectedNodeIdsRef = { current: new Set(selectedNodeIds) };
         viewportRef = { current: { ...initialViewport } };
-        generateNodeRef = { current: vi.fn().mockResolvedValue(true) };
+        generationRuns = createCanvasGenerationRuns();
+        executeGeneration = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
 
         setNodes = vi.fn((update) => {
             if (typeof update === "function") {
@@ -103,30 +135,34 @@ describe("useMcpBridge", () => {
         setContextMenu = vi.fn();
     });
 
-    function setupBridge(overrides = {}) {
-        return renderHook(() =>
-            useMcpBridge({
-                projectId: "proj-1",
-                projectLoaded: true,
-                title: "Test Project",
-                nodes: nodesRef.current,
-                connections: connectionsRef.current,
-                selectedNodeIds: selectedNodeIdsRef.current,
-                viewport: viewportRef.current,
-                nodesRef,
-                connectionsRef,
-                selectedNodeIdsRef,
-                viewportRef,
-                generateNodeRef,
-                setNodes,
-                setConnections,
-                setSelectedNodeIds,
-                setSelectedConnectionId,
-                setViewport,
-                setContextMenu,
-                ...overrides,
-            }),
-        );
+    function useTestBridge(overrides: Partial<Parameters<typeof useMcpBridge>[0]> = {}) {
+        return useMcpBridge({
+            projectId: "proj-1",
+            projectLoaded: true,
+            title: "Test Project",
+            nodes: nodesRef.current,
+            connections: connectionsRef.current,
+            selectedNodeIds: selectedNodeIdsRef.current,
+            viewport: viewportRef.current,
+            nodesRef,
+            connectionsRef,
+            selectedNodeIdsRef,
+            viewportRef,
+            generateNode,
+            getGenerationTask,
+            removeGenerationNodes,
+            setNodes,
+            setConnections,
+            setSelectedNodeIds,
+            setSelectedConnectionId,
+            setViewport,
+            setContextMenu,
+            ...overrides,
+        });
+    }
+
+    function setupBridge() {
+        return renderHook(() => useTestBridge());
     }
 
     it("waits for project restoration before exposing a snapshot or accepting writes", async () => {
@@ -144,7 +180,9 @@ describe("useMcpBridge", () => {
                     connectionsRef,
                     selectedNodeIdsRef,
                     viewportRef,
-                    generateNodeRef,
+                    generateNode,
+                    getGenerationTask,
+                    removeGenerationNodes,
                     setNodes,
                     setConnections,
                     setSelectedNodeIds,
@@ -229,7 +267,9 @@ describe("useMcpBridge", () => {
                 connectionsRef: canvasState.refs.connectionsRef,
                 selectedNodeIdsRef: canvasState.refs.selectedNodeIdsRef,
                 viewportRef: canvasState.refs.viewportRef,
-                generateNodeRef,
+                generateNode,
+                getGenerationTask,
+                removeGenerationNodes,
                 commitHistoryChange: history.commitAtomicChange,
                 undoCanvas: history.undo,
                 canUndo: canvasState.state.historyState.canUndo,
@@ -349,7 +389,9 @@ describe("useMcpBridge", () => {
                 connectionsRef: canvasState.refs.connectionsRef,
                 selectedNodeIdsRef: canvasState.refs.selectedNodeIdsRef,
                 viewportRef: canvasState.refs.viewportRef,
-                generateNodeRef,
+                generateNode,
+                getGenerationTask,
+                removeGenerationNodes,
                 commitHistoryChange: history.commitAtomicChange,
                 undoCanvas: history.undo,
                 canUndo: canvasState.state.historyState.canUndo,
@@ -432,12 +474,13 @@ describe("useMcpBridge", () => {
                 { index: 2, type: "update_node", id: "new-node", success: true },
                 { index: 3, type: "run_generation", id: "missing", success: false, error: "Node not found" },
             ]);
-            expect(generateNodeRef.current).not.toHaveBeenCalled();
+            expect(executeGeneration).not.toHaveBeenCalled();
+            expect(getGenerationTask("new-node")).toMatchObject({ status: "queued", kind: "text", prompt: "Generate text" });
         });
-        expect(generateNodeRef.current).toHaveBeenCalledExactlyOnceWith("new-node", "text", "Generate text");
+        expect(executeGeneration).toHaveBeenCalledTimes(1);
     });
 
-    it("should handle run_generation op by calling generateNodeRef", async () => {
+    it("passes the mode and prompt to the generation lifecycle", async () => {
         const { result } = setupBridge();
 
         act(() => {
@@ -457,7 +500,7 @@ describe("useMcpBridge", () => {
             await promise;
         });
 
-        expect(generateNodeRef.current).toHaveBeenCalledWith("node-1", "text", "Generate novel prompt");
+        expect(getGenerationTask("node-1")).toMatchObject({ status: "succeeded", kind: "text", prompt: "Generate novel prompt" });
     });
 
     it("waits for every queued generation regardless of status response limit", async () => {
@@ -465,7 +508,7 @@ describe("useMcpBridge", () => {
         try {
             const first = Promise.withResolvers<boolean>();
             const second = Promise.withResolvers<boolean>();
-            generateNodeRef.current.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+            executeGeneration.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
             const { result } = setupBridge();
             await act(async () => {});
             const callbacks = vi.mocked(canvasMcpApi.connectCanvasBridge).mock.lastCall?.[3];
@@ -489,6 +532,75 @@ describe("useMcpBridge", () => {
             expect(canvasMcpApi.postToolResult).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), {
                 requestId: "wait",
                 result: expect.objectContaining({ total: 2, timedOut: false, summary: { idle: 0, queued: 0, running: 0, succeeded: 1, failed: 1 }, tasks: [expect.objectContaining({ id: "node-1" })] }),
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("uses the manual retry lifecycle for MCP waits and ignores late replies from a replaced run", async () => {
+        vi.useFakeTimers();
+        try {
+            const first = Promise.withResolvers<Awaited<ReturnType<typeof requestGeneration>>>();
+            const retry = Promise.withResolvers<Awaited<ReturnType<typeof requestGeneration>>>();
+            const replacement = Promise.withResolvers<Awaited<ReturnType<typeof requestGeneration>>>();
+            vi.mocked(requestGeneration).mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise).mockReturnValueOnce(replacement.promise);
+            vi.mocked(uploadImage).mockImplementation(async (url) => ({ url: String(url), storageKey: "image:test", width: 10, height: 10, bytes: 1, mimeType: "image/png" }));
+            const imageNode = createMockNode({ id: "image", type: CanvasNodeType.Image, metadata: { prompt: "First prompt", generationType: "generation" } });
+            nodesRef.current = [imageNode];
+            const noop = () => {};
+            const { result } = renderHook(() => {
+                const generation = useCanvasGenerationOrchestrator({
+                    nodesRef,
+                    connectionsRef,
+                    setNodes,
+                    setConnections,
+                    setSelectedNodeIds,
+                    setSelectedConnectionId,
+                    setDialogNodeId: noop,
+                    setExpandedBatchNodeIds: noop,
+                    setAngleNodeId: noop,
+                    setMaskEditNodeId: noop,
+                    modal: { confirm: vi.fn() },
+                    message: { error: vi.fn() } as unknown as MessageInstance,
+                    t: (key) => key,
+                });
+                const bridge = useTestBridge({ generateNode: generation.handleGenerateNode, getGenerationTask: generation.getGenerationTask, removeGenerationNodes: generation.removeGenerationNodes });
+                return { generation, bridge };
+            });
+            await act(async () => {
+                result.current.bridge.applyAgentOps([{ type: "run_generation", nodeId: "image" }]);
+                first.resolve([{ dataUrl: "first" }]);
+            });
+            expect(result.current.generation.getGenerationTask("image")?.status).toBe("succeeded");
+            const callbacks = vi.mocked(canvasMcpApi.connectCanvasBridge).mock.lastCall?.[3];
+            if (!callbacks || typeof callbacks === "function") throw new Error("Expected bridge callbacks");
+
+            await act(async () => {
+                void result.current.generation.handleRetryNode(nodesRef.current[0]!);
+                callbacks.onToolCall?.({ requestId: "wait-retry", name: "generation_get_status", input: { nodeIds: ["image"], wait: true } });
+            });
+            expect(result.current.generation.generationTasks.get("image")?.status).toBe("running");
+            expect(canvasMcpApi.postToolResult).not.toHaveBeenCalled();
+            const retrySignal = vi.mocked(requestGeneration).mock.calls[1]?.[2]?.signal;
+            act(() => {
+                void result.current.generation.handleRetryNode(nodesRef.current[0]!);
+            });
+            expect(retrySignal?.aborted).toBe(true);
+            await act(async () => {
+                retry.resolve([{ dataUrl: "stale" }]);
+                await vi.advanceTimersByTimeAsync(500);
+            });
+            expect(nodesRef.current[0]?.metadata?.content).toBe("first");
+            expect(canvasMcpApi.postToolResult).not.toHaveBeenCalled();
+            await act(async () => {
+                replacement.reject(new Error("Retry failed"));
+                await vi.advanceTimersByTimeAsync(500);
+            });
+            expect(nodesRef.current[0]?.metadata?.content).toBe("first");
+            expect(canvasMcpApi.postToolResult).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), {
+                requestId: "wait-retry",
+                result: expect.objectContaining({ timedOut: false, tasks: [expect.objectContaining({ id: "image", status: "failed", error: "Retry failed" })] }),
             });
         } finally {
             vi.useRealTimers();

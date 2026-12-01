@@ -70,6 +70,12 @@ export const canvasIndexedDbStorage = {
     },
 };
 
+// Unlike the generic cache adapter, an authoritative collection must not treat a failed read as empty.
+export async function readStoredCollection(name: string): Promise<string | null> {
+    if (typeof window === "undefined") return null;
+    return (await localforage.getItem<string>(name)) ?? window.localStorage.getItem(name);
+}
+
 export const localForageStorage: StateStorage = {
     getItem: async (name) => {
         if (typeof window === "undefined") return null;

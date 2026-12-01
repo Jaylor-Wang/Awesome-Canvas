@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -168,6 +169,10 @@ describe("useCanvasProjectPersistence", () => {
         const store = useCanvasStore.getState();
         const { result } = renderHook(() => {
             const { state, refs, setters } = useCanvasState();
+            const { nodes, connections, chatSessions, activeChatId, backgroundMode, showImageInfo } = state;
+            const payload = { nodes, connections, chatSessions, activeChatId, backgroundMode, showImageInfo };
+            const latestProjectDataRef = useRef(payload);
+            latestProjectDataRef.current = payload;
             const persistence = useCanvasProjectPersistence({
                 ...state,
                 ...refs,
@@ -177,16 +182,7 @@ describe("useCanvasProjectPersistence", () => {
                 openProject: store.openProject,
                 updateProject: store.updateProject,
                 onMissingProject: vi.fn(),
-                latestProjectDataRef: {
-                    current: {
-                        nodes: state.nodes,
-                        connections: state.connections,
-                        chatSessions: state.chatSessions,
-                        activeChatId: state.activeChatId,
-                        backgroundMode: state.backgroundMode,
-                        showImageInfo: state.showImageInfo,
-                    },
-                },
+                latestProjectDataRef,
                 historyPausedRef: { current: false },
                 initializeHistory: vi.fn(),
             });

@@ -166,17 +166,6 @@ export default defineConfig({
             "@": resolve(webDir, "src"),
         },
     },
-    build: {
-        rollupOptions: {
-            output: {
-                manualChunks(id) {
-                    if (id.includes("node_modules/antd") || id.includes("node_modules/@ant-design") || id.includes("node_modules/@rc-component")) {
-                        return "vendor-antd";
-                    }
-                },
-            },
-        },
-    },
     define: {
         __APP_VERSION__: JSON.stringify(localVersion),
         __APP_RELEASES__: JSON.stringify(parseChangelog(localChangelog)),

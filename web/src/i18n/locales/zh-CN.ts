@@ -176,6 +176,8 @@ export default {
     },
     assets: {
         title: "我的资产",
+        storageLoading: "正在加载资产库。",
+        storageLoadFailed: "无法从浏览器存储加载资产库。",
         description: "收藏常用文本和图片，按类型、标题和标签快速查找。",
         search: "搜索标题、内容、标签或来源",
         type: "类型",
@@ -335,6 +337,8 @@ export default {
         storageLoadFailed: "无法从浏览器存储加载画布工程。",
         projectRestoreFailed: "无法恢复此画布工程。",
         retryStorageLoad: "重新加载",
+        storageSaveFailed: "画布变更尚未保存到浏览器，关闭页面可能丢失修改。",
+        retryStorageSave: "重试保存",
         exportSelected: "导出选中",
         deleteSelected: "删除选中",
         deleteAll: "删除全部",

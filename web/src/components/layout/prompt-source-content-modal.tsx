@@ -39,8 +39,12 @@ export function PromptSourceContentModal({ source, onClose }: { source: PromptSo
     }, [source, load]);
 
     const saveAsset = (item: Prompt) => {
-        addAsset({ kind: "text", title: item.title, coverUrl: item.coverUrl, tags: item.tags, source: item.category, data: { content: item.prompt }, metadata: { source: "prompt-library", promptId: item.id, githubUrl: item.githubUrl } });
-        message.success(t("common.addedToAssets"));
+        try {
+            addAsset({ kind: "text", title: item.title, coverUrl: item.coverUrl, tags: item.tags, source: item.category, data: { content: item.prompt }, metadata: { source: "prompt-library", promptId: item.id, githubUrl: item.githubUrl } });
+            message.success(t("common.addedToAssets"));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("assets.storageLoadFailed"));
+        }
     };
 
     return (

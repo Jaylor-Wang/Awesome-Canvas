@@ -9,6 +9,7 @@ import type { CanvasAgentOp } from "@/lib/canvas/canvas-agent-ops";
 import { uploadImage } from "@/services/image-storage";
 
 import type { CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
+import type { CanvasGenerationTask } from "@/lib/canvas/canvas-generation-runs";
 
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useAssetStore } from "@/stores/use-asset-store";
@@ -50,10 +51,9 @@ type SiteToolInput = Record<string, unknown>;
 type SiteToolContext = {
     canvasSnapshot?: CanvasAgentSnapshot | null;
     getCanvasSnapshot?: () => CanvasAgentSnapshot | null;
-    getTrackedGeneration?: (nodeId: string) => TrackedGeneration | undefined;
+    getGenerationTask?: (nodeId: string) => CanvasGenerationTask | undefined;
 };
-type GenerationStatus = "idle" | "queued" | "running" | "succeeded" | "failed";
-export type TrackedGeneration = { status: Exclude<GenerationStatus, "idle">; kind: string; prompt: string; error?: string };
+type GenerationStatus = "idle" | CanvasGenerationTask["status"];
 type GenerationStatusItem = {
     id: string;
     source: "canvas";
@@ -93,13 +93,13 @@ export async function runSiteTool(name: SiteToolName, input: SiteToolInput, _nav
     }
 }
 
-function collectGenerationTasks(input: SiteToolInput, canvasSnapshot?: CanvasAgentSnapshot | null, getTrackedGeneration?: SiteToolContext["getTrackedGeneration"]) {
+function collectGenerationTasks(input: SiteToolInput, canvasSnapshot?: CanvasAgentSnapshot | null, getGenerationTask?: SiteToolContext["getGenerationTask"]) {
     const nodeIds = new Set(Array.isArray(input.nodeIds) ? input.nodeIds.filter((id): id is string => typeof id === "string") : []);
     const tasks: GenerationStatusItem[] = [];
 
     if (canvasSnapshot) {
         canvasSnapshot.nodes.forEach((node) => {
-            const tracked = getTrackedGeneration?.(node.id);
+            const tracked = getGenerationTask?.(node.id);
             const status = tracked?.status ?? normalizeCanvasGenerationStatus(node.metadata?.status);
             if (!status || (nodeIds.size && !nodeIds.has(node.id))) return;
             const metadata = node.metadata || {};
@@ -112,7 +112,7 @@ function collectGenerationTasks(input: SiteToolInput, canvasSnapshot?: CanvasAge
                 title: node.title,
                 prompt: compactPrompt(tracked?.prompt ?? (metadata.prompt || metadata.composerContent)),
                 projectId: canvasSnapshot.projectId,
-                error: tracked ? tracked.error : metadata.errorDetails,
+                error: tracked?.error ?? (status === "failed" ? metadata.errorDetails : undefined),
             });
         });
     }
@@ -127,7 +127,7 @@ function collectGenerationTasks(input: SiteToolInput, canvasSnapshot?: CanvasAge
 
 async function getGenerationStatus(input: SiteToolInput, context: SiteToolContext = {}) {
     const getSnapshot = () => (context.getCanvasSnapshot ? context.getCanvasSnapshot() : context.canvasSnapshot);
-    const collect = () => collectGenerationTasks(input, getSnapshot(), context.getTrackedGeneration);
+    const collect = () => collectGenerationTasks(input, getSnapshot(), context.getGenerationTask);
     const limit = Math.max(1, Math.min(100, Math.floor(Number(input.limit)) || 20));
     const page = (result: GenerationTasksResult) => ({ ...result, tasks: result.tasks.slice(0, limit) });
     const initial = collect();
@@ -290,7 +290,8 @@ async function searchPrompts(input: SiteToolInput) {
 }
 
 function listAssets(input: SiteToolInput) {
-    const { assets, hydrated } = useAssetStore.getState();
+    const { assets, hydrated, hydrationError } = useAssetStore.getState();
+    if (hydrationError) throw new Error(i18n.t("assets.storageLoadFailed"));
     if (!hydrated) throw new Error(siteText("assetsLoading"));
     const kind = input.kind === "text" || input.kind === "image" || input.kind === "video" ? input.kind : "all";
     const keyword = String(input.keyword || "")
@@ -319,6 +320,8 @@ function listAssets(input: SiteToolInput) {
 
 async function addAsset(input: SiteToolInput, context: SiteToolContext = {}) {
     const store = useAssetStore.getState();
+    if (store.hydrationError) throw new Error(i18n.t("assets.storageLoadFailed"));
+    if (!store.hydrated) throw new Error(siteText("assetsLoading"));
     const tags = Array.isArray(input.tags) ? input.tags.filter((tag): tag is string => typeof tag === "string") : [];
     const source = typeof input.source === "string" ? input.source : "Agent";
     const note = typeof input.note === "string" ? input.note : undefined;

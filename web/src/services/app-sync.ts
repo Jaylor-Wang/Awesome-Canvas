@@ -6,7 +6,8 @@ import type { Asset } from "@/stores/use-asset-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import type { WebdavSyncConfig } from "@/stores/use-config-store";
 import type { CanvasDeletedProject, CanvasProject } from "@/stores/canvas/use-canvas-store";
-import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { flushCanvasPageEdits, flushPendingCanvasPersist, useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { collectMediaStorageKeys } from "@/lib/media-storage-keys";
 
 export type AppSyncDomainKey = "canvas" | "assets";
 type DomainKey = AppSyncDomainKey;
@@ -32,10 +33,12 @@ type DomainManifest<T> = {
 type SyncDomainOptions<T> = {
     key: DomainKey;
     label: string;
-    localData: () => Promise<T>;
+    localData: () => T;
     emptyData: T;
-    mergeData: (local: T, remote: T) => T;
-    applyData?: (data: T) => Promise<void>;
+    mergeData: (local: T, remote: T, before: T) => T;
+    prepareRemote?: (data: T) => Promise<T>;
+    applyData: (data: T) => void;
+    persistLocal?: () => Promise<void>;
 };
 
 type SyncDomainResult<T> = {
@@ -73,8 +76,6 @@ export type AppSyncProgress = (event: AppSyncProgressEvent) => void;
 
 const FILE_CONCURRENCY = 3;
 
-const storageKeyPattern = /^(image|video|audio|file|video-reference|audio-reference):/;
-
 export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?: AppSyncProgress): Promise<AppSyncResult> {
     emitProgress(onProgress, { stage: "等待本地数据加载" });
     await Promise.all([waitForHydration(useCanvasStore), waitForHydration(useAssetStore)]);
@@ -84,20 +85,23 @@ export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?:
             key: "canvas",
             label: "画布",
             emptyData: { projects: [], deleted: [] },
-            localData: async () => {
+            localData: () => {
+                flushCanvasPageEdits();
                 const { projects, deletedProjects } = useCanvasStore.getState();
                 return { projects, deleted: deletedProjects };
             },
             mergeData: mergeCanvasData,
-            applyData: async (data) => useCanvasStore.getState().replaceProjects(data.projects, data.deleted),
+            applyData: (data) => useCanvasStore.getState().replaceProjects(data.projects, data.deleted),
+            persistLocal: flushPendingCanvasPersist,
         }),
         syncDomain<AssetDomainData>(config, onProgress, {
             key: "assets",
             label: "我的资产",
             emptyData: { assets: [] },
-            localData: async () => ({ assets: useAssetStore.getState().assets }),
-            mergeData: (local, remote) => ({ assets: mergeById(local.assets, remote.assets, "updatedAt") }),
-            applyData: async (data) => useAssetStore.getState().replaceAssets(await Promise.all(data.assets.map(hydrateAsset))),
+            localData: () => ({ assets: useAssetStore.getState().assets }),
+            mergeData: (local, remote, before) => ({ assets: mergeById(local.assets, remote.assets, before.assets) }),
+            prepareRemote: async (data) => ({ assets: await Promise.all(data.assets.map(hydrateAsset)) }),
+            applyData: (data) => useAssetStore.getState().replaceAssets(data.assets),
         }),
     ]);
 
@@ -119,18 +123,23 @@ export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?:
 
 async function syncDomain<T>(config: WebdavSyncConfig, onProgress: AppSyncProgress | undefined, options: SyncDomainOptions<T>): Promise<SyncDomainResult<T>> {
     try {
+        const before = options.localData();
         emitProgress(onProgress, { domain: options.key, label: options.label, stage: "读取远端清单", status: "active" });
         const remoteManifest = await readDomainManifest(config, options.key, options.emptyData);
-        emitProgress(onProgress, { domain: options.key, label: options.label, stage: "读取本地数据", status: "active" });
-        const localData = await options.localData();
-        const mergedData = remoteManifest ? options.mergeData(localData, remoteManifest.data) : localData;
+        let mergedData: T;
 
         if (remoteManifest) {
             emitProgress(onProgress, { domain: options.key, label: options.label, stage: "下载缺失媒体", status: "active" });
-            await downloadMissingFiles(config, options.key, mergedData, remoteManifest.files, onProgress);
+            // Prepare remote entries before taking the final local snapshot. Any remote entry may win the final merge.
+            await downloadMissingFiles(config, options.key, remoteManifest.data, remoteManifest.files, onProgress);
+            const remote = options.prepareRemote ? await options.prepareRemote(remoteManifest.data) : remoteManifest.data;
             emitProgress(onProgress, { domain: options.key, label: options.label, stage: "写入本地合并结果", status: "active" });
-            await options.applyData?.(mergedData);
+            mergedData = options.mergeData(options.localData(), remote, before);
+            options.applyData(mergedData);
+        } else {
+            mergedData = options.localData();
         }
+        await options.persistLocal?.();
 
         emitProgress(onProgress, { domain: options.key, label: options.label, stage: "上传新增媒体", status: "active" });
         const uploaded = await uploadChangedFiles(config, options.key, mergedData, remoteManifest?.files || [], onProgress);
@@ -172,7 +181,7 @@ async function readDomainManifest<T>(config: WebdavSyncConfig, domain: DomainKey
 async function downloadMissingFiles<T>(config: WebdavSyncConfig, domain: DomainKey, data: T, remoteFiles: AppSyncFile[], onProgress?: AppSyncProgress) {
     const remoteFileMap = new Map(remoteFiles.map((item) => [item.storageKey, item]));
     const tasks: AppSyncFile[] = [];
-    const storageKeys = collectStorageKeys(data);
+    const storageKeys = [...collectMediaStorageKeys(data)];
     let scanned = 0;
     for (const storageKey of storageKeys) {
         const localBlob = storageKey.startsWith("image:") ? await getImageBlob(storageKey) : await getMediaBlob(storageKey);
@@ -207,7 +216,7 @@ async function uploadChangedFiles<T>(config: WebdavSyncConfig, domain: DomainKey
     let uploadedFiles = 0;
     let uploadedBytes = 0;
 
-    const storageKeys = collectStorageKeys(data);
+    const storageKeys = [...collectMediaStorageKeys(data)];
     let scanned = 0;
     for (const storageKey of storageKeys) {
         const blob = storageKey.startsWith("image:") ? await getImageBlob(storageKey) : await getMediaBlob(storageKey);
@@ -257,7 +266,7 @@ async function hydrateAsset(asset: Asset): Promise<Asset> {
     return asset;
 }
 
-function mergeCanvasData(local: CanvasDomainData, remote: CanvasDomainData): CanvasDomainData {
+function mergeCanvasData(local: CanvasDomainData, remote: CanvasDomainData, before: CanvasDomainData): CanvasDomainData {
     const localDeleted = local.deleted || [];
     const remoteDeleted = remote.deleted || [];
     const deletedAtById = new Map<string, string>();
@@ -267,10 +276,16 @@ function mergeCanvasData(local: CanvasDomainData, remote: CanvasDomainData): Can
         if (!current || item.deletedAt >= current) deletedAtById.set(item.id, item.deletedAt);
     }
 
-    const projects = mergeById(local.projects || [], remote.projects || [], "updatedAt").filter((project) => {
+    const previousProjects = new Map(before.projects.map((project) => [project.id, project]));
+    const latestProjects = new Map(local.projects.map((project) => [project.id, project]));
+    const previousDeletions = new Map(before.deleted.map((item) => [item.id, item.deletedAt]));
+    const localDeletions = new Map(localDeleted.map((item) => [item.id, item.deletedAt]));
+    const projects = mergeById(local.projects, remote.projects || [], before.projects).filter((project) => {
         const deletedAt = deletedAtById.get(project.id);
         if (!deletedAt) return true;
-        if (getTime(project as Record<string, unknown>, "updatedAt") > Date.parse(deletedAt)) {
+        const locallyDeleted = localDeletions.has(project.id) && localDeletions.get(project.id) !== previousDeletions.get(project.id);
+        const locallyEdited = latestProjects.get(project.id) === project && previousProjects.get(project.id) !== project;
+        if (!locallyDeleted && (locallyEdited || Date.parse(project.updatedAt) > Date.parse(deletedAt))) {
             deletedAtById.delete(project.id);
             return true;
         }
@@ -283,30 +298,17 @@ function mergeCanvasData(local: CanvasDomainData, remote: CanvasDomainData): Can
     };
 }
 
-function mergeById<T extends { id?: string }>(local: T[], remote: T[], timeKey: string) {
-    const items = new Map<string, T>();
-    remote.forEach((item) => {
-        const id = item.id || "";
-        if (id) items.set(id, item);
-    });
-    local.forEach((item) => {
-        const id = item.id || "";
-        if (!id) return;
-        const current = items.get(id);
-        if (!current || getTime(item as Record<string, unknown>, timeKey) >= getTime(current as Record<string, unknown>, timeKey)) items.set(id, item);
-    });
-    return Array.from(items.values()).sort((a, b) => getTime(b as Record<string, unknown>, timeKey) - getTime(a as Record<string, unknown>, timeKey));
-}
-
-function collectStorageKeys(value: unknown, keys = new Set<string>()) {
-    if (typeof value === "string") {
-        if (storageKeyPattern.test(value)) keys.add(value);
-        return [...keys];
+function mergeById<T extends { id: string; updatedAt: string }>(local: T[], remote: T[], before: T[]) {
+    const previous = new Map(before.map((item) => [item.id, item]));
+    const items = new Map(remote.filter((item) => item.id).map((item) => [item.id, item]));
+    const localIds = new Set(local.map((item) => item.id));
+    // In-flight edits and removals win even when the remote clock is ahead.
+    for (const id of previous.keys()) if (!localIds.has(id)) items.delete(id);
+    for (const item of local) {
+        const current = items.get(item.id);
+        if (item.id && (previous.get(item.id) !== item || !current || time(item.updatedAt) >= time(current.updatedAt))) items.set(item.id, item);
     }
-    if (!value || typeof value !== "object") return [...keys];
-    if ("storageKey" in value && typeof value.storageKey === "string" && storageKeyPattern.test(value.storageKey)) keys.add(value.storageKey);
-    Object.values(value).forEach((item) => (Array.isArray(item) ? item.forEach((child) => collectStorageKeys(child, keys)) : collectStorageKeys(item, keys)));
-    return [...keys];
+    return [...items.values()].sort((a, b) => time(b.updatedAt) - time(a.updatedAt));
 }
 
 function domainPath(domain: DomainKey, path: string) {
@@ -322,11 +324,8 @@ function emitProgress(onProgress: AppSyncProgress | undefined, event: AppSyncPro
     onProgress?.(event);
 }
 
-function getTime(item: Record<string, unknown>, key: string) {
-    const value = item[key];
-    if (typeof value === "number") return value;
-    if (typeof value === "string") return Date.parse(value) || 0;
-    return 0;
+function time(value: string) {
+    return Date.parse(value) || 0;
 }
 
 function safeFileName(value: string) {

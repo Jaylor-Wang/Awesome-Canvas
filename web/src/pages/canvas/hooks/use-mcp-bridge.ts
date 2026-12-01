@@ -4,13 +4,14 @@ import { message } from "antd";
 
 import i18n from "@/i18n";
 import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
-import { isSiteTool, runSiteTool, type TrackedGeneration } from "@/lib/agent/agent-site-tools";
+import { isSiteTool, runSiteTool } from "@/lib/agent/agent-site-tools";
+import type { CanvasGenerationTask } from "@/lib/canvas/canvas-generation-runs";
 import { activateAgentClient, connectCanvasBridge, disconnectCanvasBridge, discoverAgentConfig, postState, postToolResult, type BridgeToolCall } from "@/services/api/canvas-mcp";
 import { useMcpStore } from "@/stores/use-mcp-store";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import type { CanvasConnection, CanvasNodeData, ContextMenuState, ViewportTransform } from "@/types/canvas";
 
-type GenerateNodeRef = RefObject<((nodeId: string, mode: CanvasNodeGenerationMode, prompt: string) => Promise<boolean>) | null>;
+type GenerateNode = (nodeId: string, mode: CanvasNodeGenerationMode, prompt: string, queued: boolean) => Promise<boolean>;
 type GenerationOp = Extract<CanvasAgentOp, { type: "run_generation" }>;
 const CANVAS_NOT_READY = "[NO_CANVAS] Canvas project is still loading";
 
@@ -26,8 +27,9 @@ export type McpBridgeParams = {
     connectionsRef: RefObject<CanvasConnection[]>;
     selectedNodeIdsRef: RefObject<Set<string>>;
     viewportRef: RefObject<ViewportTransform>;
-    historyPausedRef?: RefObject<boolean>;
-    generateNodeRef: GenerateNodeRef;
+    generateNode: GenerateNode;
+    getGenerationTask: (nodeId: string) => CanvasGenerationTask | undefined;
+    removeGenerationNodes: (ids: Iterable<string>) => void;
     commitHistoryChange?: (before: { nodes: CanvasNodeData[]; connections: CanvasConnection[]; viewport?: ViewportTransform }, after: { nodes: CanvasNodeData[]; connections: CanvasConnection[]; viewport?: ViewportTransform }) => void;
     undoCanvas?: () => void;
     canUndo?: boolean;
@@ -61,7 +63,9 @@ export function useMcpBridge(params: McpBridgeParams) {
         connectionsRef,
         selectedNodeIdsRef,
         viewportRef,
-        generateNodeRef,
+        generateNode,
+        getGenerationTask,
+        removeGenerationNodes,
         commitHistoryChange,
         undoCanvas,
         canUndo = false,
@@ -81,7 +85,6 @@ export function useMcpBridge(params: McpBridgeParams) {
     const clientIdRef = useRef<string>(typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `canvas-${Date.now()}`);
     const connectionRef = useRef<{ endpoint: string; token: string }>({ endpoint: DEFAULT_MCP_ENDPOINT, token: "" });
     const executedToolCallsRef = useRef<Set<string>>(new Set());
-    const generationsRef = useRef(new Map<string, TrackedGeneration>());
 
     // 组装当前最新画布快照
     const agentSnapshot = useMemo<CanvasAgentSnapshot>(
@@ -136,6 +139,10 @@ export function useMcpBridge(params: McpBridgeParams) {
 
             commitHistoryChange?.({ nodes: before.nodes, connections: before.connections, viewport: before.viewport }, { nodes: next.nodes, connections: next.connections, viewport: next.viewport });
             setNodes(next.nodes);
+            if (canvasOps.some(({ op }) => op.type === "delete_node")) {
+                const remaining = new Set(next.nodes.map(({ id }) => id));
+                removeGenerationNodes(before.nodes.filter(({ id }) => !remaining.has(id)).map(({ id }) => id));
+            }
             setConnections(next.connections);
             setSelectedNodeIds(new Set(next.selectedNodeIds));
             setSelectedConnectionId(null);
@@ -145,27 +152,15 @@ export function useMcpBridge(params: McpBridgeParams) {
             const appliedOps = next.appliedOps.map((result) => ({ ...result, index: canvasOps[result.index]!.index }));
             for (const { op, index } of generationOps) {
                 const target = next.nodes.find((node) => node.id === op.nodeId);
-                const generate = generateNodeRef.current;
                 const receipt = { index, type: op.type, id: op.nodeId };
-                if (!target || !generate) {
-                    appliedOps.push({ ...receipt, success: false, error: target ? "Generation is unavailable" : "Node not found" });
+                if (!target) {
+                    appliedOps.push({ ...receipt, success: false, error: "Node not found" });
                     continue;
                 }
                 const prompt = op.prompt?.trim() ? op.prompt : (target.metadata?.composerContent ?? target.metadata?.prompt ?? "");
                 const mode = op.mode || target.metadata?.generationMode || "image";
-                const task: TrackedGeneration = { status: "queued", kind: mode, prompt };
-                generationsRef.current.set(op.nodeId, task);
+                void generateNode(op.nodeId, mode, prompt, true);
                 appliedOps.push({ ...receipt, success: true, status: "queued" });
-                queueMicrotask(async () => {
-                    if (generationsRef.current.get(op.nodeId) !== task) return;
-                    task.status = "running";
-                    try {
-                        task.status = (await generate(op.nodeId, mode, prompt)) ? "succeeded" : "failed";
-                    } catch (error) {
-                        task.status = "failed";
-                        task.error = error instanceof Error ? error.message : String(error);
-                    }
-                });
             }
             appliedOps.sort((a, b) => a.index - b.index);
             const updatedSnapshot = { ...next, projectId, title: projectTitle, appliedOps };
@@ -175,7 +170,24 @@ export function useMcpBridge(params: McpBridgeParams) {
             }
             return updatedSnapshot;
         },
-        [commitHistoryChange, connectionsRef, generateNodeRef, nodesRef, projectId, projectLoaded, projectTitle, selectedNodeIdsRef, setConnections, setContextMenu, setNodes, setSelectedConnectionId, setSelectedNodeIds, setViewport, viewportRef],
+        [
+            commitHistoryChange,
+            connectionsRef,
+            generateNode,
+            nodesRef,
+            projectId,
+            projectLoaded,
+            projectTitle,
+            removeGenerationNodes,
+            selectedNodeIdsRef,
+            setConnections,
+            setContextMenu,
+            setNodes,
+            setSelectedConnectionId,
+            setSelectedNodeIds,
+            setViewport,
+            viewportRef,
+        ],
     );
 
     const syncSnapshotNow = useCallback(
@@ -241,7 +253,7 @@ export function useMcpBridge(params: McpBridgeParams) {
                 if (isSiteTool(name)) {
                     const result = await runSiteTool(name, input || {}, navigate, {
                         getCanvasSnapshot: () => ({ ...snapshotRef.current, nodes: nodesRef.current }),
-                        getTrackedGeneration: (nodeId) => generationsRef.current.get(nodeId),
+                        getGenerationTask,
                     });
                     await postToolResult(endpoint, token, clientId, { requestId, result });
                     return;
@@ -271,7 +283,7 @@ export function useMcpBridge(params: McpBridgeParams) {
                 await postToolResult(endpoint, token, clientId, { requestId, error: msg });
             }
         },
-        [applyAgentOps, navigate, nodesRef, projectLoaded],
+        [applyAgentOps, getGenerationTask, navigate, nodesRef, projectLoaded],
     );
 
     const handleToolCallRef = useRef(handleToolCall);
@@ -283,7 +295,6 @@ export function useMcpBridge(params: McpBridgeParams) {
         let disposed = false;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
         let connected = false;
-        const generations = generationsRef.current;
         const activateFocusedCanvas = () => {
             if (disposed || !connected || document.visibilityState === "hidden" || !document.hasFocus()) return;
             const { endpoint, token } = connectionRef.current;
@@ -363,7 +374,6 @@ export function useMcpBridge(params: McpBridgeParams) {
             disposed = true;
             window.removeEventListener("focus", activateFocusedCanvas);
             document.removeEventListener("visibilitychange", activateFocusedCanvas);
-            generations.clear();
             if (retryTimer) {
                 clearTimeout(retryTimer);
                 retryTimer = null;

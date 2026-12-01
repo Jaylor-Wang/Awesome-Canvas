@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { importCanvasProjects } from "@/lib/canvas/canvas-import";
 import { CanvasDeleteProjectsDialog } from "@/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "@/components/canvas/canvas-project-card";
-import { CanvasStorageError } from "@/components/canvas/canvas-storage-error";
+import { CanvasSaveError, CanvasStorageError } from "@/components/canvas/canvas-storage-error";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
@@ -102,6 +102,7 @@ export default function CanvasPage() {
                     </div>
                 </header>
 
+                <CanvasSaveError />
                 {hydrationError ? (
                     <CanvasStorageError />
                 ) : !hydrated ? (

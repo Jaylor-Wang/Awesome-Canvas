@@ -114,11 +114,9 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
     const flushPendingProjectSave = useCallback(
         (targetProjectId = projectId) => {
             const canPersistTarget = projectLoadedRef.current && loadedProjectIdRef.current === targetProjectId;
-            if (projectSaveTimerRef.current !== undefined) {
-                clearTimeout(projectSaveTimerRef.current);
-                projectSaveTimerRef.current = undefined;
-                if (canPersistTarget) persistDocumentChanges(targetProjectId);
-            }
+            clearTimeout(projectSaveTimerRef.current);
+            projectSaveTimerRef.current = undefined;
+            if (canPersistTarget) persistDocumentChanges(targetProjectId);
             if (viewportSaveTimerRef.current !== undefined) {
                 clearTimeout(viewportSaveTimerRef.current);
                 viewportSaveTimerRef.current = undefined;

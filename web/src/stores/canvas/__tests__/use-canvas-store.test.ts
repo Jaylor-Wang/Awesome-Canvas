@@ -51,9 +51,17 @@ describe("useCanvasStore", () => {
             setItem.mockRejectedValueOnce(error);
             const id = useCanvasStore.getState().createProject("Pending canvas");
             await expect(flushPendingCanvasPersist()).rejects.toThrow(error);
-            await expect(flushPendingCanvasPersist()).resolves.toBeUndefined();
+            expect(useCanvasStore.getState().persistError).toBe(error);
+            const write = Promise.withResolvers<void>();
+            setItem.mockReturnValueOnce(write.promise);
+            useCanvasStore.getState().renameProject(id, "Edited while unsaved");
+            const retry = flushPendingCanvasPersist();
+            expect(useCanvasStore.getState().persistError).toBe(error);
+            write.resolve();
+            await expect(retry).resolves.toBeUndefined();
+            expect(useCanvasStore.getState().persistError).toBeNull();
             expect(setItem).toHaveBeenCalledTimes(2);
-            expect(JSON.parse(setItem.mock.lastCall![1]).state.projects[0].id).toBe(id);
+            expect(JSON.parse(setItem.mock.lastCall![1]).state.projects[0]).toMatchObject({ id, title: "Edited while unsaved" });
             expect(log).toHaveBeenCalledWith("Failed to persist canvas projects", error);
         } finally {
             log.mockRestore();
