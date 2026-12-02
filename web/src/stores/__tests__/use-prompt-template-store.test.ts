@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { usePromptTemplateStore } from "../use-prompt-template-store";
+import { createDefaultTemplates, usePromptTemplateStore } from "../use-prompt-template-store";
 
 describe("usePromptTemplateStore", () => {
     beforeEach(() => {
         usePromptTemplateStore.getState().resetToDefaults();
     });
 
-    it("initializes with default image and video presets", () => {
-        const templates = usePromptTemplateStore.getState().templates;
-        expect(templates.length).toBeGreaterThanOrEqual(8);
-        expect(templates.some((t) => t.type === "image")).toBe(true);
-        expect(templates.some((t) => t.type === "video")).toBe(true);
+    it("creates the three default presets in sidebar order", () => {
+        expect(createDefaultTemplates().map(({ type, title }) => ({ type, title }))).toEqual([
+            { type: "video", title: "图生视频" },
+            { type: "image", title: "人物资产图生图" },
+            { type: "image", title: "人物资产文生图" },
+        ]);
     });
 
     it("can add a custom template", () => {
@@ -66,7 +67,6 @@ describe("usePromptTemplateStore", () => {
 
         usePromptTemplateStore.getState().resetToDefaults();
         const templates = usePromptTemplateStore.getState().templates;
-        expect(templates.some((t) => t.title === "Custom")).toBe(false);
-        expect(templates.length).toBeGreaterThanOrEqual(8);
+        expect(templates.map(({ type, title, prompt, tags }) => ({ type, title, prompt, tags }))).toEqual(createDefaultTemplates().map(({ type, title, prompt, tags }) => ({ type, title, prompt, tags })));
     });
 });
