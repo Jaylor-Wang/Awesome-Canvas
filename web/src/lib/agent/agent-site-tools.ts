@@ -15,7 +15,7 @@ import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 
 // Execute site-level Agent tools in the browser, including canvas lists, workbench generation, prompt search, and asset operations.
-// Their data lives locally in the browser through localforage and Zustand, so this module accesses the relevant stores directly.
+// Use the application stores to access local workspace data.
 
 export const SITE_TOOL_NAMES = ["canvas_list_projects", "generation_get_status", "prompts_search", "assets_list", "assets_add"] as const;
 

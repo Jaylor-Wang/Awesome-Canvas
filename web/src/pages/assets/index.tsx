@@ -1,6 +1,6 @@
-import { Copy, Download, FolderSync, PencilLine, Search, Trash2, Upload } from "lucide-react";
+import { Copy, Download, PencilLine, Search, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { App, Button, Card, Drawer, Empty, Form, Image, Input, Modal, Pagination, Select, Space, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Drawer, Empty, Form, Image, Input, Modal, Pagination, Select, Space, Tag, Typography } from "antd";
 import { saveAs } from "file-saver";
 import { useTranslation } from "react-i18next";
 
@@ -9,9 +9,8 @@ import { formatBytes, readFileAsDataUrl } from "@/lib/image-utils";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob, getImagePreviewRevision, subscribeImagePreviews, uploadImage } from "@/services/image-storage";
 import { cn } from "@/lib/utils";
-import { assetCoverUrl, retryAssetHydration, useAssetStore, type Asset, type AssetKind, type ImageAsset } from "@/stores/use-asset-store";
+import { assetCoverUrl, flushAssetCatalog, retryAssetHydration, retryAssetPersist, useAssetStore, type Asset, type AssetKind, type ImageAsset } from "@/stores/use-asset-store";
 import { CanvasStorageError } from "@/components/canvas/canvas-storage-error";
-import { useLocalDirectoryStore } from "@/stores/use-local-directory-store";
 import { exportAssets, readAssetPackage } from "./asset-transfer";
 
 type AssetFormValues = {
@@ -38,18 +37,11 @@ export default function AssetsPage() {
     const assetInputRef = useRef<HTMLInputElement>(null);
     const hydrated = useAssetStore((state) => state.hydrated);
     const hydrationError = useAssetStore((state) => state.hydrationError);
+    const persistError = useAssetStore((state) => state.persistError);
     const assets = useAssetStore((state) => state.assets);
     const addAsset = useAssetStore((state) => state.addAsset);
     const updateAsset = useAssetStore((state) => state.updateAsset);
     const removeAsset = useAssetStore((state) => state.removeAsset);
-    const isDirSupported = useLocalDirectoryStore((state) => state.isSupported);
-    const isDirConnected = useLocalDirectoryStore((state) => state.isConnected);
-    const directoryName = useLocalDirectoryStore((state) => state.directoryName);
-    const isSyncing = useLocalDirectoryStore((state) => state.syncing);
-    const syncProgress = useLocalDirectoryStore((state) => state.syncProgress);
-    const bindDirectory = useLocalDirectoryStore((state) => state.bindDirectory);
-    const unbindDirectory = useLocalDirectoryStore((state) => state.unbindDirectory);
-    const syncAll = useLocalDirectoryStore((state) => state.syncAll);
     const [keyword, setKeyword] = useState("");
     const [kindFilter, setKindFilter] = useState<AssetKind | "all">("all");
     const [page, setPage] = useState(1);
@@ -79,10 +71,6 @@ export default function AssetsPage() {
         const start = (page - 1) * pageSize;
         return filteredAssets.slice(start, start + pageSize);
     }, [filteredAssets, page, pageSize]);
-
-    useEffect(() => {
-        void useLocalDirectoryStore.getState().init();
-    }, []);
 
     useEffect(() => {
         const maxPage = Math.max(1, Math.ceil(filteredAssets.length / pageSize));
@@ -135,8 +123,13 @@ export default function AssetsPage() {
             editingAsset ? updateAsset(editingAsset.id, asset) : addAsset(asset);
         }
 
-        message.success(editingAsset ? t("assets.updated") : t("assets.saved"));
         setIsAssetOpen(false);
+        try {
+            await flushAssetCatalog();
+            message.success(editingAsset ? t("assets.updated") : t("assets.saved"));
+        } catch {
+            // The catalog retains the edit and exposes a save retry.
+        }
     };
 
     const readCoverFile = async (file?: File) => {
@@ -193,6 +186,7 @@ export default function AssetsPage() {
                 delete payload.updatedAt;
                 addAsset(payload as Parameters<typeof addAsset>[0]);
             });
+            await flushAssetCatalog();
             message.success(t("assets.imported", { count: importedAssets.length }));
         } catch {
             message.error(t("assets.importFailed"));
@@ -201,11 +195,16 @@ export default function AssetsPage() {
         }
     };
 
-    const confirmDelete = () => {
+    const confirmDelete = async () => {
         if (!deletingAsset) return;
         removeAsset(deletingAsset.id);
-        message.success(t("assets.deleted"));
         setDeletingAsset(null);
+        try {
+            await flushAssetCatalog();
+            message.success(t("assets.deleted"));
+        } catch {
+            // The catalog retains the deletion and exposes a save retry.
+        }
     };
 
     if (hydrationError) return <CanvasStorageError messageKey="assets.storageLoadFailed" onRetry={retryAssetHydration} />;
@@ -218,6 +217,18 @@ export default function AssetsPage() {
 
     return (
         <div className="flex h-full flex-col overflow-hidden bg-background text-stone-900 dark:text-stone-100">
+            {persistError ? (
+                <Alert
+                    type="error"
+                    showIcon
+                    title={persistError.message}
+                    action={
+                        <Button size="small" onClick={retryAssetPersist}>
+                            {t("canvas.retryStorageSave")}
+                        </Button>
+                    }
+                />
+            ) : null}
             <main className="min-h-0 flex-1 overflow-y-auto bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] px-6 py-8 [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.14)_1px,transparent_1px)]">
                 <div className="pb-8">
                     <div className="mx-auto max-w-5xl text-center">
@@ -265,53 +276,6 @@ export default function AssetsPage() {
                                 </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-4">
-                                {isDirSupported ? (
-                                    isDirConnected ? (
-                                        <div className="flex items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/5 px-3 py-1 text-xs text-emerald-600 dark:border-emerald-500/30 dark:text-emerald-400">
-                                            <FolderSync className={cn("size-3.5", isSyncing && "animate-spin")} />
-                                            <span className="max-w-[120px] truncate font-medium" title={directoryName || "Assets"}>
-                                                {directoryName || "Assets"}
-                                            </span>
-                                            <span className="opacity-60">{isSyncing ? (syncProgress ? `${syncProgress.synced}/${syncProgress.total}` : "…") : t("assets.localDirConnected")}</span>
-                                            <button
-                                                type="button"
-                                                disabled={isSyncing}
-                                                onClick={() =>
-                                                    void (async () => {
-                                                        const ok = await syncAll(validAssets);
-                                                        if (ok) message.success(t("assets.localDirSyncSuccess"));
-                                                        else message.error(t("assets.localDirSyncFailed"));
-                                                    })()
-                                                }
-                                                className="cursor-pointer font-medium underline-offset-2 hover:underline disabled:opacity-50"
-                                                title={t("assets.syncAllToLocal")}
-                                            >
-                                                {t("assets.syncAllToLocal")}
-                                            </button>
-                                            <button type="button" onClick={() => void unbindDirectory()} className="cursor-pointer opacity-60 hover:opacity-100" title={t("assets.unbindLocalDir")}>
-                                                {t("assets.unbindLocalDir")}
-                                            </button>
-                                        </div>
-                                    ) : (
-                                        <button
-                                            type="button"
-                                            className="flex items-center gap-1.5 cursor-pointer text-sm font-medium text-emerald-600 underline-offset-4 hover:underline focus-visible:outline-none dark:text-emerald-400"
-                                            onClick={() =>
-                                                void (async () => {
-                                                    const ok = await bindDirectory();
-                                                    if (ok) {
-                                                        message.success(t("assets.localDirBindSuccess"));
-                                                        void syncAll(validAssets);
-                                                    }
-                                                })()
-                                            }
-                                            title={t("assets.bindLocalDir")}
-                                        >
-                                            <FolderSync className="size-3.5" />
-                                            <span>{t("assets.bindLocalDir")}</span>
-                                        </button>
-                                    )
-                                ) : null}
                                 <button
                                     type="button"
                                     className="cursor-pointer text-sm font-medium text-stone-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:underline dark:text-stone-300"

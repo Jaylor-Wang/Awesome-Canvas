@@ -141,16 +141,10 @@ function videoPluginResult(result: unknown): VideoGenerationResult {
     throw new Error(apiText("scriptNoVideo"));
 }
 
-export async function storeGeneratedVideo(result: VideoGenerationResult): Promise<UploadedFile> {
-    if (result.blob) return uploadMediaFile(result.blob, "video");
-    if (result.url) {
-        try {
-            return await uploadMediaFile(result.url, "video");
-        } catch {
-            return { url: result.url, storageKey: "", bytes: 0, mimeType: result.mimeType || "video/mp4" };
-        }
-    }
-    throw new Error(apiText("noPlayableVideo"));
+export async function storeGeneratedVideo(result: VideoGenerationResult, options: { projectId: string; signal: AbortSignal }): Promise<UploadedFile> {
+    const input = result.blob || result.url;
+    if (!input) throw new Error(apiText("noPlayableVideo"));
+    return uploadMediaFile(input, "video", options);
 }
 
 /** Maps reference images to first/last video frame slots while honoring explicit MCP roles over positional order. */

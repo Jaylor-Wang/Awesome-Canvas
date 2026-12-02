@@ -8,7 +8,7 @@ import { importCanvasProjects } from "@/lib/canvas/canvas-import";
 import { CanvasDeleteProjectsDialog } from "@/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "@/components/canvas/canvas-project-card";
 import { CanvasSaveError, CanvasStorageError } from "@/components/canvas/canvas-storage-error";
-import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { flushPendingCanvasPersist, useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { exportCanvasProjects } from "@/lib/canvas/canvas-export";
 import { hasAgentUrlBootstrap } from "@/lib/agent/agent-url-bootstrap";
@@ -43,7 +43,8 @@ export default function CanvasPage() {
         if (!file) return;
         try {
             const imported = await importCanvasProjects(file);
-            imported.forEach(importProject);
+            imported.forEach((project) => importProject(project, project.id));
+            await flushPendingCanvasPersist();
             message.success(t("canvas.imported", { count: imported.length }));
         } catch {
             message.error(t("canvas.importFailed"));

@@ -3,10 +3,9 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 
 import { nanoid } from "nanoid";
 import i18n from "@/i18n";
-import { localForageStorage, readStoredCollection } from "@/lib/localforage-storage";
+import { workspaceRecordStorage, readStoredCollection } from "@/lib/workspace-state";
 import { cleanupUnusedImages, ensureImagePreview, previewUrlFor, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { cleanupUnusedMedia, resolveMediaUrl } from "@/services/file-storage";
-import { useLocalDirectoryStore } from "./use-local-directory-store";
 import { flushCanvasPageEdits, readSavedCanvasProjects, useCanvasStore } from "./canvas/use-canvas-store";
 export type AssetKind = "text" | "image" | "video";
 export type TextAsset = AssetBase<"text"> & { data: { content: string } };
@@ -30,6 +29,7 @@ type AssetBase<T extends AssetKind> = {
 type AssetStore = {
     hydrated: boolean;
     hydrationError: Error | null;
+    persistError: Error | null;
     assets: Asset[];
     addAsset: (asset: Omit<Asset, "id" | "createdAt" | "updatedAt">) => string;
     updateAsset: (id: string, patch: Partial<Omit<Asset, "id" | "createdAt">>) => void;
@@ -57,6 +57,24 @@ export function assetCoverUrl(asset: Asset) {
 
 const ASSET_STORE_KEY = "infinite-canvas:asset_store";
 let lastAssets: Asset[] | undefined;
+let pendingCatalogWrite: Promise<void> = Promise.resolve();
+
+function persistAssetCatalog(name: string, value: StorageValue<AssetStore>) {
+    pendingCatalogWrite = Promise.resolve(workspaceRecordStorage.setItem(name, JSON.stringify(value)));
+    void pendingCatalogWrite.then(
+        () => useAssetStore.setState({ persistError: null }),
+        (error: unknown) => useAssetStore.setState({ persistError: error instanceof Error ? error : new Error("Failed to save assets", { cause: error }) }),
+    );
+}
+
+export function flushAssetCatalog() {
+    return pendingCatalogWrite;
+}
+
+export function retryAssetPersist() {
+    const { assets } = useAssetStore.getState();
+    persistAssetCatalog(ASSET_STORE_KEY, { state: { assets } as AssetStore, version: 0 });
+}
 
 async function readAssetCatalog() {
     const value = await readStoredCollection(ASSET_STORE_KEY);
@@ -91,15 +109,15 @@ const assetStorage: PersistStorage<AssetStore> = {
             }),
         );
         // Commit a legacy migration only after every entry has been read successfully.
-        if (migrated) await localForageStorage.setItem(ASSET_STORE_KEY, JSON.stringify({ state: { assets }, version: parsed.version }));
+        if (migrated) await workspaceRecordStorage.setItem(ASSET_STORE_KEY, JSON.stringify({ state: { assets }, version: parsed.version }));
         return { ...parsed, state: { ...parsed.state, assets } };
     },
     setItem: (name, value) => {
         if (!useAssetStore.getState().hydrated || value.state.assets === lastAssets) return;
         lastAssets = value.state.assets;
-        return localForageStorage.setItem(name, JSON.stringify(value));
+        persistAssetCatalog(name, value);
     },
-    removeItem: (name) => localForageStorage.removeItem(name),
+    removeItem: (name) => workspaceRecordStorage.removeItem(name),
 };
 
 export const useAssetStore = create<AssetStore>()(
@@ -107,39 +125,25 @@ export const useAssetStore = create<AssetStore>()(
         (set, get) => ({
             hydrated: false,
             hydrationError: null,
+            persistError: null,
             assets: [],
             addAsset: (asset) => {
                 assertAssetCatalogReady(get());
                 const now = new Date().toISOString();
                 const id = nanoid();
                 const newAsset = { ...asset, id, createdAt: now, updatedAt: now } as Asset;
-                set((state) => {
-                    const nextAssets = [newAsset, ...state.assets];
-                    void useLocalDirectoryStore.getState().onAssetAdded(newAsset, nextAssets);
-                    return { assets: nextAssets };
-                });
+                set((state) => ({ assets: [newAsset, ...state.assets] }));
                 return id;
             },
             updateAsset: (id, patch) => {
                 assertAssetCatalogReady(get());
-                set((state) => {
-                    const nextAssets = state.assets.map((asset) => (asset.id === id ? ({ ...asset, ...patch, updatedAt: new Date().toISOString() } as Asset) : asset));
-                    const updated = nextAssets.find((a) => a.id === id);
-                    if (updated) {
-                        void useLocalDirectoryStore.getState().onAssetAdded(updated, nextAssets);
-                    }
-                    return { assets: nextAssets };
-                });
+                set((state) => ({ assets: state.assets.map((asset) => (asset.id === id ? ({ ...asset, ...patch, updatedAt: new Date().toISOString() } as Asset) : asset)) }));
             },
             removeAsset: (id) => {
                 assertAssetCatalogReady(get());
                 set((state) => {
-                    const target = state.assets.find((asset) => asset.id === id);
                     const assets = state.assets.filter((asset) => asset.id !== id);
                     get().cleanupImages({ assets });
-                    if (target) {
-                        void useLocalDirectoryStore.getState().onAssetRemoved(target, assets);
-                    }
                     return { assets };
                 });
             },

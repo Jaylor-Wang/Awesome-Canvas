@@ -17,7 +17,7 @@
   - 项目内置 **Canvas MCP Server (`canvas-mcp`)**，遵循标准 **Model Context Protocol (MCP)** 规范。
   - 专属支持 **OMP** 与 **Antigravity**，直接通过本地 stdio MCP 协议纳管并高效控制画布，毫秒级执行 10 个核心原子工具与实时 Resources 读取，并由前端顶栏提供完整的 Undo 撤销保护。
 - **本地优先与数据安全**：
-  - 核心工程、生成记录与媒体资产完全保存在浏览器本地（IndexedDB / LocalForage），保证创作数据隐私。
+  - 画布工程、生成记录与媒体资产由本机网关保存在磁盘，默认写入仓库的 `Assets` 目录。
   - 支持工程 JSON 导入导出与 WebDAV 远程私有备份。
 
 ---
@@ -46,13 +46,23 @@ Awesome-Canvas/
 git clone git@github.com:Jaylor-Wang/Awesome-Canvas.git
 cd Awesome-Canvas
 
-# 2. 启动前端工作台
+# 2. 安装并启动本机网关（保持终端运行）
+cd canvas-mcp
+npm ci
+npm run build
+npm start
+```
+
+```bash
+# 3. 在另一个终端进入仓库的 web 目录并启动前端
 cd web
 npm install
 npm run dev
 ```
 
 启动后在浏览器中访问 `http://localhost:3000`。
+
+工程文档保存在仓库的 `Assets/<工程 ID>/project.json`，生成文件按类型保存在同一工程下。网关可通过 `CANVAS_ASSETS_DIR` 指定其他目录，重启时会继续使用配置的路径。旧浏览器工程不参与自动迁移。应用内删除工程会将其从列表移除，磁盘文件保留。GitHub Pages、静态 Web ZIP 和当前 Docker 镜像无法独立保存工程。
 
 ### 外部 Agent (MCP) 接入
 

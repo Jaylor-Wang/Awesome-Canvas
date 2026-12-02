@@ -5,8 +5,8 @@ const { getItem, setItem } = vi.hoisted(() => ({
     getItem: vi.fn<(key: string) => Promise<string | null>>().mockResolvedValue(null),
     setItem: vi.fn<(key: string, value: string) => Promise<void>>().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/localforage-storage", () => ({
-    canvasIndexedDbStorage: {
+vi.mock("@/lib/workspace-state", () => ({
+    workspaceCanvasStorage: {
         getItem,
         updateItem: async (key: string, update: (current: string | null) => string) => setItem(key, update(await getItem(key))),
         removeItem: async () => {},
@@ -22,7 +22,7 @@ describe("useCanvasStore", () => {
     });
 
     it("exposes storage read failures without persisting empty data and recovers on retry", async () => {
-        const error = new Error("IndexedDB temporarily unavailable");
+        const error = new Error("Workspace temporarily unavailable");
         const log = vi.spyOn(console, "error").mockImplementation(() => {});
         try {
             const id = useCanvasStore.getState().createProject("Existing canvas");
@@ -44,7 +44,7 @@ describe("useCanvasStore", () => {
         }
     });
 
-    it("retains the newest project snapshot for an explicit retry when IndexedDB rejects a write", async () => {
+    it("retains the newest project snapshot for an explicit retry when the workspace rejects a write", async () => {
         const error = new Error("quota exceeded");
         const log = vi.spyOn(console, "error").mockImplementation(() => {});
         try {

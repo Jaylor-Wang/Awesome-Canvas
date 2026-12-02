@@ -506,7 +506,7 @@ export function useCanvasNodeManager({
             const video = Array.from(containerRef.current?.querySelectorAll<HTMLVideoElement>("video[data-canvas-video]") || []).find((item) => item.dataset.canvasVideo === nodeId);
             if (node?.type !== CanvasNodeType.Video || !node.metadata?.content || !video) return message.error(t("canvas.videoFrames.failed"));
             try {
-                const image = await uploadImage(await captureVideoFrame(node.metadata.content, position, video.currentTime));
+                const image = await uploadImage(await captureVideoFrame(node.metadata.content, position, video.currentTime), { projectId });
                 const size = fitNodeSize(image.width, image.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
                 const id = nanoid();
                 const x = node.position.x + node.width + 96;
@@ -530,7 +530,7 @@ export function useCanvasNodeManager({
                 message.error(t("canvas.videoFrames.failed"));
             }
         },
-        [containerRef, message, nodesRef, setConnections, setContextMenu, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, t],
+        [containerRef, message, nodesRef, projectId, setConnections, setContextMenu, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, t],
     );
 
     const saveNodeAsset = useCallback(
@@ -630,7 +630,7 @@ export function useCanvasNodeManager({
         async (node: CanvasNodeData, crop: CanvasImageCropRect) => {
             if (!node.metadata?.content) return;
             const cropped = await cropDataUrl(node.metadata.content, crop);
-            const image = await uploadImage(cropped);
+            const image = await uploadImage(cropped, { projectId });
             const width = Math.min(node.width, Math.max(220, image.width));
             const childId = nanoid();
             const child: CanvasNodeData = {
@@ -651,7 +651,7 @@ export function useCanvasNodeManager({
             setDialogNodeId(childId);
             setCropNodeId(null);
         },
-        [setConnections, setCropNodeId, setDialogNodeId, setNodes, setSelectedNodeIds],
+        [projectId, setConnections, setCropNodeId, setDialogNodeId, setNodes, setSelectedNodeIds],
     );
 
     const splitImageNode = useCallback(
@@ -666,7 +666,7 @@ export function useCanvasNodeManager({
             const startY = node.position.y;
             const childNodes = await Promise.all(
                 pieces.map(async (piece) => {
-                    const image = await uploadImage(piece.dataUrl);
+                    const image = await uploadImage(piece.dataUrl, { projectId });
                     const id = nanoid();
                     return {
                         id,
@@ -689,7 +689,7 @@ export function useCanvasNodeManager({
             setDialogNodeId(null);
             message.success(t("canvas.projectPage.splitSuccess", { count: childNodes.length }));
         },
-        [message, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, setSplitNodeId, t],
+        [message, projectId, setConnections, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, setSplitNodeId, t],
     );
 
     const upscaleImageNode = useCallback(
@@ -697,7 +697,7 @@ export function useCanvasNodeManager({
             if (!node.metadata?.content) return;
             setUpscaleNodeId(null);
             const upscaled = await upscaleDataUrl(node.metadata.content, params);
-            const image = await uploadImage(upscaled);
+            const image = await uploadImage(upscaled, { projectId });
             const size = fitNodeSize(image.width, image.height);
             const childId = nanoid();
             const child: CanvasNodeData = {
@@ -717,7 +717,7 @@ export function useCanvasNodeManager({
             setSelectedNodeIds(new Set([childId]));
             setDialogNodeId(childId);
         },
-        [setConnections, setDialogNodeId, setNodes, setSelectedNodeIds, setUpscaleNodeId],
+        [projectId, setConnections, setDialogNodeId, setNodes, setSelectedNodeIds, setUpscaleNodeId],
     );
 
     return {

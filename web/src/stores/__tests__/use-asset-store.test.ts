@@ -6,13 +6,12 @@ const { readCatalog, writeCatalog } = vi.hoisted(() => ({
     readCatalog: vi.fn<() => Promise<string | null>>().mockResolvedValue(null),
     writeCatalog: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/localforage-storage", () => ({
+vi.mock("@/lib/workspace-state", () => ({
     readStoredCollection: readCatalog,
-    localForageStorage: { setItem: writeCatalog, removeItem: vi.fn() },
-    canvasIndexedDbStorage: { getItem: async () => null },
+    workspaceRecordStorage: { setItem: writeCatalog, removeItem: vi.fn() },
+    workspaceCanvasStorage: { getItem: async () => null },
 }));
 vi.mock("@/services/image-storage", () => ({ resolveImageUrl: vi.fn(), ensureImagePreview: vi.fn(), uploadImage: vi.fn() }));
-vi.mock("@/stores/use-local-directory-store", () => ({ useLocalDirectoryStore: { getState: () => ({ onAssetAdded: vi.fn() }) } }));
 
 const key = "infinite-canvas:asset_store";
 const image: ImageAsset = {

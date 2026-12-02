@@ -10,9 +10,6 @@ import { initAnalytics } from "@/lib/analytics";
 import { router } from "@/router";
 
 initAnalytics();
-if (typeof navigator !== "undefined" && navigator.storage?.persist) {
-    void navigator.storage.persist();
-}
 
 document.body.style.fontFamily = '"SF Pro Display","SF Pro Text","PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif';
 

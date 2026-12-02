@@ -3,7 +3,7 @@ import { devtools, persist, type PersistStorage, type StorageValue } from "zusta
 
 import { nanoid } from "nanoid";
 import i18n from "@/i18n";
-import { canvasIndexedDbStorage } from "@/lib/localforage-storage";
+import { workspaceCanvasStorage } from "@/lib/workspace-state";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
@@ -33,7 +33,7 @@ type CanvasStore = {
     projects: CanvasProject[];
     deletedProjects: CanvasDeletedProject[];
     createProject: (title?: string) => string;
-    importProject: (project: Partial<CanvasProject>) => string;
+    importProject: (project: Partial<CanvasProject>, allocatedId?: string) => string;
     openProject: (id: string) => CanvasProject | null;
     renameProject: (id: string, title: string) => void;
     deleteProjects: (ids: string[]) => void;
@@ -119,7 +119,7 @@ function commitPendingPersistNow(): Promise<void> {
     const changes = pendingChanges;
     const version = pendingVersion;
     pendingChanges = [];
-    activeWrite = canvasIndexedDbStorage
+    activeWrite = workspaceCanvasStorage
         .updateItem(pendingPersistName, (current) => {
             const stored = current ? (JSON.parse(current) as StorageValue<PersistedCanvasState>) : { state: emptyPersistedState };
             return JSON.stringify({ state: changes.reduce((state, apply) => apply(state), stored.state), version });
@@ -174,7 +174,7 @@ if (typeof document !== "undefined") {
 
 const canvasStorage: PersistStorage<CanvasStore> = {
     getItem: async (name) => {
-        const value = await canvasIndexedDbStorage.getItem(name);
+        const value = await workspaceCanvasStorage.getItem(name);
         const parsed = value ? (JSON.parse(value) as StorageValue<CanvasStore>) : null;
         queuedPersistState = parsed ? { projects: parsed.state.projects, deletedProjects: parsed.state.deletedProjects ?? [] } : emptyPersistedState;
         return parsed;
@@ -202,7 +202,7 @@ const canvasStorage: PersistStorage<CanvasStore> = {
         if (activeWrite) await activeWrite.catch(() => undefined);
         pendingChanges = [];
         queuedPersistState = emptyPersistedState;
-        await canvasIndexedDbStorage.removeItem(name);
+        await workspaceCanvasStorage.removeItem(name);
     },
 };
 
@@ -234,10 +234,10 @@ export const useCanvasStore = create<CanvasStore>()(
                     set((state) => ({ projects: [project, ...state.projects] }));
                     return id;
                 },
-                importProject: (source) => {
+                importProject: (source, allocatedId) => {
                     const now = new Date().toISOString();
                     const project: CanvasProject = {
-                        id: nanoid(),
+                        id: allocatedId ?? nanoid(),
                         title: source.title || i18n.t("canvas.project.imported"),
                         createdAt: source.createdAt || now,
                         updatedAt: now,
@@ -309,7 +309,7 @@ export const useCanvasStore = create<CanvasStore>()(
 );
 
 export async function readSavedCanvasProjects(): Promise<CanvasProject[]> {
-    const value = await canvasIndexedDbStorage.getItem(CANVAS_STORE_KEY);
+    const value = await workspaceCanvasStorage.getItem(CANVAS_STORE_KEY);
     return value ? (JSON.parse(value) as StorageValue<PersistedCanvasState>).state.projects : [];
 }
 

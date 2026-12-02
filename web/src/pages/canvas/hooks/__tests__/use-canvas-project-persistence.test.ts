@@ -16,8 +16,8 @@ const { mockSetItem, mockGetItem, mockRemoveItem, hydrateCanvasImagesMock, hydra
     hydrateAssistantImagesMock: vi.fn().mockResolvedValue([]),
 }));
 
-vi.mock("@/lib/localforage-storage", () => ({
-    canvasIndexedDbStorage: {
+vi.mock("@/lib/workspace-state", () => ({
+    workspaceCanvasStorage: {
         getItem: (...args: unknown[]) => mockGetItem(...args),
         updateItem: async (key: string, update: (current: string | null) => string) => mockSetItem(key, update(await mockGetItem(key))),
         removeItem: (...args: unknown[]) => mockRemoveItem(...args),

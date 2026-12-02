@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { WebSocketServer } from "ws";
 
@@ -6,10 +7,12 @@ import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
 import { DEFAULT_PORT, ensureSiteWorkspace, isAllowedOrigin, loadConfig, saveConfig, type CanvasAgentConfig } from "../config.js";
 import { logger } from "../utils/logger.js";
 import { checkVersions } from "../version-check.js";
+import { createWorkspaceStorage } from "./workspace-storage.js";
 
 export type HttpAppOptions = {
     readConfig?: () => CanvasAgentConfig;
     persistConfig?: (config: CanvasAgentConfig) => void;
+    storageRoot?: string;
 };
 
 /** 构建 Canvas MCP HTTP 应用实例，便于服务启动与单测复用。 */
@@ -37,9 +40,15 @@ export function createHttpApp(config: CanvasAgentConfig, session: CanvasSession,
         next();
     });
 
+    app.use(["/config", "/api/storage"], (req, res, next) => {
+        if (req.hostname === "127.0.0.1" || req.hostname === "localhost") return next();
+        res.status(403).json({ ok: false, error: "host not allowed" });
+    });
+
     // 基础探活与配置（严格受 Origin 白名单保护，仅本地允许来源或非浏览器客户端可读取）
     app.get("/health", (_req, res) => res.json(session.health()));
     app.get("/config", (_req, res) => {
+        res.setHeader("Cache-Control", "no-store");
         const latest = readConfig();
         res.json({
             ok: true,
@@ -57,6 +66,8 @@ export function createHttpApp(config: CanvasAgentConfig, session: CanvasSession,
         if (validToken(req, requestUrl(req, config), config.token)) return next();
         res.status(401).json({ ok: false, error: "invalid token" });
     });
+
+    if (options?.storageRoot) app.use("/api/storage", createWorkspaceStorage(options.storageRoot));
 
     // 网关与智能体当前配置
     app.get("/api/config", (_req, res) => {
@@ -165,7 +176,8 @@ export function startHttpServer() {
     const session = new CanvasSession({
         getToolTimeoutMs: () => (config.timeoutSeconds || 60) * 1000,
     });
-    const app = createHttpApp(config, session);
+    const storageRoot = process.env.CANVAS_ASSETS_DIR || fileURLToPath(new URL("../../../Assets", import.meta.url));
+    const app = createHttpApp(config, session, { storageRoot });
 
     const httpServer = app.listen(port, "127.0.0.1", () => {
         checkVersions();
@@ -208,7 +220,7 @@ function setCors(req: Request, res: Response, config: CanvasAgentConfig) {
     if (!origin) return true;
     if (!isAllowedOrigin(origin, config)) return false;
     res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-agent-token");
+    res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-agent-token,x-canvas-media-type");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
     res.setHeader("Access-Control-Allow-Private-Network", "true");
     res.setHeader("Vary", "Origin");

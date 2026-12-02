@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { nanoid } from "nanoid";
-import { localForageStorage } from "@/lib/localforage-storage";
+import { workspaceRecordStorage } from "@/lib/workspace-state";
 
 export type PromptTemplateType = "image" | "video";
 
@@ -89,7 +89,7 @@ const PROMPT_TEMPLATE_STORE_KEY = "infinite-canvas:prompt_template_store";
 
 const templateStorage: PersistStorage<PromptTemplateStore> = {
     getItem: async (name) => {
-        const value = await localForageStorage.getItem(name);
+        const value = await workspaceRecordStorage.getItem(name);
         if (!value) return null;
         try {
             return JSON.parse(value) as StorageValue<PromptTemplateStore>;
@@ -97,8 +97,10 @@ const templateStorage: PersistStorage<PromptTemplateStore> = {
             return null;
         }
     },
-    setItem: (name, value) => localForageStorage.setItem(name, JSON.stringify(value)),
-    removeItem: (name) => localForageStorage.removeItem(name),
+    setItem: (name, value) => {
+        if (usePromptTemplateStore.getState().hydrated) return workspaceRecordStorage.setItem(name, JSON.stringify(value)).catch((error: unknown) => console.error("Failed to save prompt templates", error));
+    },
+    removeItem: (name) => workspaceRecordStorage.removeItem(name),
 };
 
 export const usePromptTemplateStore = create<PromptTemplateStore>()(

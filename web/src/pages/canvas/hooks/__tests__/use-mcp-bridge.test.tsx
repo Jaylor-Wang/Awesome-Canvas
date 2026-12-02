@@ -551,6 +551,7 @@ describe("useMcpBridge", () => {
             const noop = () => {};
             const { result } = renderHook(() => {
                 const generation = useCanvasGenerationOrchestrator({
+                    projectId: "test-project",
                     nodesRef,
                     connectionsRef,
                     setNodes,

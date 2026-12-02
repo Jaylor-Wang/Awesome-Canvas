@@ -46,12 +46,12 @@ export async function exportCanvasNodes(nodes: CanvasNodeData[], fileName = i18n
     await Promise.all(
         nodes.map(async (node) => {
             const title = node.title || node.type;
+            if (node.type === CanvasNodeType.Text) return void zipFiles.push({ name: uniqueName(title, "txt"), data: node.metadata?.content || node.metadata?.prompt || "" });
             const storageKey = node.metadata?.storageKey || "";
             if (storageKey) {
                 const blob = storageKey.startsWith("image:") ? await getImageBlob(storageKey) : await getMediaBlob(storageKey);
                 if (blob) return void zipFiles.push({ name: uniqueName(title, fileExtension(blob.type, storageKey)), data: blob });
             }
-            if (node.type === CanvasNodeType.Text) return void zipFiles.push({ name: uniqueName(title, "txt"), data: node.metadata?.content || node.metadata?.prompt || "" });
             const content = node.metadata?.content;
             if (content && content.startsWith("data:")) {
                 const blob = await (await fetch(content)).blob();
@@ -70,6 +70,7 @@ function safeFileName(value: string) {
 }
 
 function fileExtension(mimeType: string, storageKey: string) {
+    if (storageKey.startsWith("text:")) return "txt";
     if (mimeType.includes("png")) return "png";
     if (mimeType.includes("jpeg")) return "jpg";
     if (mimeType.includes("webp")) return "webp";

@@ -64,7 +64,7 @@ const CORE_TOOLS = [
     {
         name: "canvas_list_projects",
         descZh: "列出当前浏览器本地所有的画布工程（ID、标题与修改时间）。",
-        descEn: "List all local canvas projects stored in browser IndexedDB.",
+        descEn: "List all canvas projects stored in the local workspace.",
         tag: "工程检索",
         readOnly: true,
     },

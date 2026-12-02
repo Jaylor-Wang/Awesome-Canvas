@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
@@ -8,10 +11,11 @@ import type { CanvasAgentConfig } from "../config.js";
 import { createHttpApp } from "./http.js";
 import { resolveMcpToolNames } from "./mcp.js";
 
-async function startTestServer(config: CanvasAgentConfig) {
+async function startTestServer(config: CanvasAgentConfig, storageRoot?: string) {
     let persisted: CanvasAgentConfig | null = null;
     const session = new CanvasSession({ getToolTimeoutMs: () => (config.timeoutSeconds || 60) * 1000 });
     const app = createHttpApp(config, session, {
+        ...(storageRoot ? { storageRoot } : {}),
         readConfig: () => config,
         persistConfig: (next) => {
             persisted = structuredClone(next);
@@ -101,6 +105,79 @@ test("HTTP gateway updates mode/timeoutSeconds and returns 409 for unknown /canv
         body: JSON.stringify({ requestId: "missing-req", result: {} }),
     });
     assert.equal(staleResult.status, 409);
+});
+
+test("local workspace persists projects and generated files across gateway restarts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "canvas-workspace-"));
+    const config = { url: "http://127.0.0.1:17371", token: "workspace-test-token" };
+    const headers = { "x-canvas-agent-token": config.token };
+    const project = { id: "canvas-a", title: "Disk canvas", nodes: [], connections: [] };
+    const files = [
+        { key: "text:canvas-a/output.txt", path: ["texts", "output.txt"], data: Buffer.from("生成结果"), mime: "text/plain" },
+        { key: "image:canvas-a/output.png", path: ["images", "output.png"], data: Buffer.from([137, 80, 78, 71]), mime: "image/png" },
+        { key: "video:canvas-a/output.mp4", path: ["videos", "output.mp4"], data: Buffer.from([0, 1, 2, 3]), mime: "video/mp4" },
+        { key: "audio:legacy", path: [], data: Buffer.from([9, 8, 7]), mime: "audio/mpeg" },
+    ];
+    const mediaRoute = (key: string) => `/media?key=${encodeURIComponent(key)}`;
+    const withServer = async (run: (url: string) => Promise<void>) => {
+        const server = await startTestServer(config, root);
+        try {
+            await run(`${server.baseUrl}/api/storage`);
+        } finally {
+            await server.close();
+        }
+    };
+    try {
+        await withServer(async (url) => {
+            assert.equal((await fetch(`${url}/canvas`)).status, 401);
+            assert.equal((await fetch(`${url}/canvas`, { headers: { ...headers, Origin: "https://example.invalid" } })).status, 403);
+            assert.equal((await fetch(`${url}${mediaRoute("image:../out.png")}`, { headers })).status, 400);
+            const { revision } = await (await fetch(`${url}/canvas`, { headers })).json() as { revision: string };
+            const update = (state: unknown) => fetch(`${url}/canvas`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ revision, state }) });
+            assert.equal((await update({ projects: [project], deletedProjects: [] })).status, 200);
+            assert.equal((await update({ projects: [project], deletedProjects: [] })).status, 409);
+            assert.deepEqual(JSON.parse(await readFile(join(root, project.id, "project.json"), "utf8")), project);
+            for (const file of files) {
+                const upload = await fetch(`${url}${mediaRoute(file.key)}`, { method: "POST", headers: { ...headers, "content-type": "application/octet-stream", "x-canvas-media-type": file.mime }, body: new Uint8Array(file.data) });
+                assert.equal(upload.status, 200);
+                if (file.path.length) assert.deepEqual(await readFile(join(root, project.id, ...file.path)), file.data);
+            }
+        });
+        await withServer(async (url) => {
+            const response = await fetch(`${url}/canvas`, { headers });
+            assert.equal(response.status, 200);
+            const { state } = await response.json() as { state: unknown };
+            assert.deepEqual(state, { projects: [project], deletedProjects: [] });
+            const blockedId = "blocked-project";
+            await mkdir(join(root, blockedId, "project.json"), { recursive: true });
+            const blocked = await fetch(`${url}/canvas`, { headers });
+            // A directory where the file should be is surfaced as an error, never as an empty workspace.
+            assert.equal(blocked.status, 409);
+            await rm(join(root, blockedId), { recursive: true });
+            const { revision } = await (await fetch(`${url}/canvas`, { headers })).json() as { revision: string };
+            const blockedWrite = join(root, project.id, "videos", "blocked.mp4");
+            await mkdir(blockedWrite);
+            const failed = await fetch(`${url}${mediaRoute("video:canvas-a/blocked.mp4")}`, { method: "POST", headers: { ...headers, "content-type": "application/octet-stream" }, body: new Uint8Array([1]) });
+            assert.equal(failed.status, 409);
+            const deleted = await fetch(`${url}/canvas`, {
+                method: "POST",
+                headers: { ...headers, "content-type": "application/json" },
+                body: JSON.stringify({ revision, state: { projects: [], deletedProjects: [{ id: project.id, deletedAt: "2026-12-02" }] } }),
+            });
+            assert.equal(deleted.status, 200);
+            const persisted = await (await fetch(`${url}/canvas`, { headers })).json() as { state: { projects: unknown[] } };
+            assert.deepEqual(persisted.state.projects, []);
+            assert.deepEqual(JSON.parse(await readFile(join(root, project.id, "project.json"), "utf8")), project);
+            for (const file of files) {
+                const download = await fetch(`${url}${mediaRoute(file.key)}`, { headers });
+                assert.equal(download.status, 200);
+                assert.equal(download.headers.get("content-type")?.split(";")[0], file.mime);
+                assert.deepEqual(Buffer.from(await download.arrayBuffer()), file.data);
+            }
+        });
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
 });
 
 test("resolveMcpToolNames applies precedence CLI > env > config.mode", () => {

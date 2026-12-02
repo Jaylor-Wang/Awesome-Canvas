@@ -39,6 +39,7 @@ export type CanvasNodeImage = {
 
 export type CanvasNodeText = {
     id: string;
+    storageKey?: string;
     status: CanvasNodeStatus;
     errorDetails?: string;
     content: string;

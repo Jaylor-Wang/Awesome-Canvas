@@ -9,10 +9,9 @@ import { defaultWebdavSyncConfig } from "@/stores/use-webdav-store";
 
 vi.mock("../webdav-sync", () => ({ WEBDAV_MANIFEST_FILE_NAME: "manifest.json", downloadWebdavFile: vi.fn(), uploadWebdavFile: vi.fn() }));
 vi.mock("../image-storage", () => ({ getImageBlob: vi.fn(), setImageBlob: vi.fn(), resolveImageUrl: vi.fn(), ensureImagePreview: vi.fn() }));
-vi.mock("@/stores/use-local-directory-store", () => ({ useLocalDirectoryStore: { getState: () => ({ onAssetAdded: vi.fn(), onAssetRemoved: vi.fn() }) } }));
-vi.mock("@/lib/localforage-storage", () => ({
-    canvasIndexedDbStorage: { getItem: async () => null, updateItem: async () => {}, removeItem: async () => {} },
-    localForageStorage: { setItem: async () => {}, removeItem: async () => {} },
+vi.mock("@/lib/workspace-state", () => ({
+    workspaceCanvasStorage: { getItem: async () => null, updateItem: async () => {}, removeItem: async () => {} },
+    workspaceRecordStorage: { setItem: async () => {}, removeItem: async () => {} },
     readStoredCollection: async () => null,
 }));
 

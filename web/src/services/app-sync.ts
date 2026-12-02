@@ -3,7 +3,7 @@ import { getMediaBlob, resolveMediaUrl, setMediaBlob } from "@/services/file-sto
 import { getImageBlob, resolveImageUrl, setImageBlob } from "@/services/image-storage";
 import { downloadWebdavFile, uploadWebdavFile, WEBDAV_MANIFEST_FILE_NAME } from "@/services/webdav-sync";
 import type { Asset } from "@/stores/use-asset-store";
-import { useAssetStore } from "@/stores/use-asset-store";
+import { flushAssetCatalog, useAssetStore } from "@/stores/use-asset-store";
 import type { WebdavSyncConfig } from "@/stores/use-config-store";
 import type { CanvasDeletedProject, CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { flushCanvasPageEdits, flushPendingCanvasPersist, useCanvasStore } from "@/stores/canvas/use-canvas-store";
@@ -102,6 +102,7 @@ export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?:
             mergeData: (local, remote, before) => ({ assets: mergeById(local.assets, remote.assets, before.assets) }),
             prepareRemote: async (data) => ({ assets: await Promise.all(data.assets.map(hydrateAsset)) }),
             applyData: (data) => useAssetStore.getState().replaceAssets(data.assets),
+            persistLocal: flushAssetCatalog,
         }),
     ]);
 
@@ -333,6 +334,7 @@ function safeFileName(value: string) {
 }
 
 function fileExtension(mimeType: string, storageKey: string) {
+    if (storageKey.startsWith("text:")) return "txt";
     if (mimeType.includes("png")) return "png";
     if (mimeType.includes("jpeg")) return "jpg";
     if (mimeType.includes("webp")) return "webp";

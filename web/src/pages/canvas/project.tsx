@@ -261,6 +261,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
 
     const { generationTasks, getGenerationTask, isGenerationActive, removeGenerationNodes, handleGenerateNode, handleRetryNode, retryBatchImage, generateImageFromTextNode, generateAngleNode, maskEditImageNode, confirmStopGeneration, pollVideoNodeTask } =
         useCanvasGenerationOrchestrator({
+            projectId,
             nodesRef,
             connectionsRef,
             setNodes,
@@ -533,6 +534,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
     }, [message, projectId, t]);
 
     const { createImageFileNode, createVideoFileNode, createAudioFileNode, pasteSystemClipboard } = useCanvasFileImport({
+        projectId,
         setNodes,
         setSelectedNodeIds,
         setSelectedConnectionId,
@@ -645,7 +647,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
                 if (!first) return;
                 // Replace the target node with the first file.
                 if (isAudioFile(first)) {
-                    const audio = await uploadMediaFile(first, "audio");
+                    const audio = await uploadMediaFile(first, "audio", { projectId });
                     const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
                     setNodes((prev) =>
                         prev.map((node) =>
@@ -665,7 +667,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
                     setSelectedNodeIds(new Set([target.nodeId]));
                     setSelectedConnectionId(null);
                 } else if (first.type.startsWith("video/")) {
-                    const video = await uploadMediaFile(first, "video");
+                    const video = await uploadMediaFile(first, "video", { projectId });
                     const nextSize = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
                     setNodes((prev) =>
                         prev.map((node) =>
@@ -685,7 +687,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
                     setSelectedNodeIds(new Set([target.nodeId]));
                     setSelectedConnectionId(null);
                 } else {
-                    const image = await uploadImage(first);
+                    const image = await uploadImage(first, { projectId });
                     const s = fitNodeSize(image.width, image.height);
                     setNodes((prev) =>
                         prev.map((node) =>
@@ -746,7 +748,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
             uploadTargetRef.current = null;
             event.target.value = "";
         },
-        [createAudioFileNode, createImageFileNode, createVideoFileNode, screenToCanvas, setNodes, setSelectedConnectionId, setSelectedNodeIds, size.height, size.width],
+        [createAudioFileNode, createImageFileNode, createVideoFileNode, projectId, screenToCanvas, setNodes, setSelectedConnectionId, setSelectedNodeIds, size.height, size.width],
     );
 
     const handleDrop = useCallback(
@@ -811,7 +813,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
 
     const insertAssistantImage = useCallback(
         async (image: CanvasAssistantImage) => {
-            const storedImage = image.storageKey ? { url: image.dataUrl, storageKey: image.storageKey, width: 1, height: 1, bytes: 0, mimeType: "image/png" } : await uploadImage(image.dataUrl);
+            const storedImage = image.storageKey ? { url: image.dataUrl, storageKey: image.storageKey, width: 1, height: 1, bytes: 0, mimeType: "image/png" } : await uploadImage(image.dataUrl, { projectId });
             await ensureImagePreview(storedImage.storageKey);
             const meta = storedImage.width === 1 && storedImage.height === 1 ? await readImageMeta(storedImage.url) : storedImage;
             const config = fitNodeSize(meta.width, meta.height);
@@ -832,7 +834,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
             setSelectedConnectionId(null);
             setDialogNodeId(id);
         },
-        [screenToCanvas, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, size.height, size.width],
+        [projectId, screenToCanvas, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds, size.height, size.width],
     );
 
     const insertAssistantText = useCallback(

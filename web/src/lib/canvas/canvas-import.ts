@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { createWorkspaceMediaKey } from "@/services/workspace-storage";
 
 import { readZip } from "@/lib/zip";
 import { setMediaBlob } from "@/services/file-storage";
@@ -22,17 +23,19 @@ export async function importCanvasProjects(file: Blob) {
 
     // Allocate fresh media keys per imported project before writing any blobs.
     const imports = projects.map(({ project, files }) => {
+        const id = nanoid();
         const keys = new Map<string, string>();
         const blobs = files.flatMap(({ storageKey, path, mimeType }) => {
             const blob = zip.get(path);
             if (!blob || keys.has(storageKey)) return [];
             const separator = storageKey.indexOf(":");
             const prefix = separator > 0 ? storageKey.slice(0, separator) : "file";
-            const newKey = `${prefix}:${nanoid()}`;
+            const typedBlob = blob.type ? blob : blob.slice(0, blob.size, mimeType);
+            const newKey = createWorkspaceMediaKey(prefix, typedBlob.type, id);
             keys.set(storageKey, newKey);
-            return [{ key: newKey, blob: blob.type ? blob : blob.slice(0, blob.size, mimeType) }];
+            return [{ key: newKey, blob: typedBlob }];
         });
-        return { project: remapMediaReferences(project, keys) as typeof project, blobs };
+        return { project: remapMediaReferences({ ...project, id }, keys) as typeof project, blobs };
     });
 
     await Promise.all(imports.flatMap(({ blobs }) => blobs.map(({ key, blob }) => (key.startsWith("image:") ? setImageBlob(key, blob) : setMediaBlob(key, blob)))));

@@ -1,34 +1,26 @@
-import { describe, expect, it, vi } from "vitest";
-import { cleanupUnusedImages } from "../image-storage";
-import { cleanupUnusedMedia } from "../file-storage";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanupUnusedImages, resolveImageUrl } from "../image-storage";
+import { cleanupUnusedMedia, resolveMediaUrl } from "../file-storage";
+import { readWorkspaceMedia } from "../workspace-storage";
 
-const { stores } = vi.hoisted(() => ({
-    stores: new Map<string, Map<string, unknown>>(),
-}));
-vi.mock("localforage", () => ({
-    default: {
-        config: vi.fn(),
-        createInstance: ({ storeName }: { storeName: string }) => {
-            const entries = new Map<string, unknown>();
-            stores.set(storeName, entries);
-            return {
-                iterate: async (visit: (value: unknown, key: string) => void) => entries.forEach(visit),
-                removeItem: async (key: string) => entries.delete(key),
-            };
-        },
-    },
-}));
+vi.mock("../workspace-storage", () => ({ readWorkspaceMedia: vi.fn() }));
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("media cleanup", () => {
-    it("keeps nested reference-only media and removes actually unreferenced blobs and previews", async () => {
-        const images = stores.get("image_files")!;
-        const previews = stores.get("image_previews")!;
-        const files = stores.get("media_files")!;
-        for (const key of ["image:reference", "image:chat", "image:unreferenced"]) {
-            images.set(key, {});
-            previews.set(key, {});
-        }
-        for (const key of ["video-reference:clip", "audio:voice", "video:unreferenced"]) files.set(key, {});
+    it("keeps referenced object URLs and releases only unused URLs without deleting disk files", async () => {
+        let sequence = 0;
+        const revokeObjectURL = vi.fn();
+        const createObjectURL = vi.fn(() => `blob:${++sequence}`);
+        vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
+        vi.mocked(readWorkspaceMedia).mockResolvedValue(new Blob(["media"]));
+
+        const reference = await resolveImageUrl("image:reference");
+        const chat = await resolveImageUrl("image:chat");
+        const unusedImage = await resolveImageUrl("image:unreferenced");
+        const clip = await resolveMediaUrl("video-reference:clip");
+        const voice = await resolveMediaUrl("audio:voice");
+        const unusedVideo = await resolveMediaUrl("video:unreferenced");
         const used = {
             projects: [
                 {
@@ -38,10 +30,13 @@ describe("media cleanup", () => {
             ],
         };
 
-        await cleanupUnusedImages(used);
-        await cleanupUnusedMedia(used);
-        expect([...images.keys()]).toEqual(["image:reference", "image:chat"]);
-        expect([...previews.keys()]).toEqual(["image:reference", "image:chat"]);
-        expect([...files.keys()]).toEqual(["video-reference:clip", "audio:voice"]);
+        cleanupUnusedImages(used);
+        cleanupUnusedMedia(used);
+        expect(revokeObjectURL.mock.calls).toEqual([[unusedImage], [unusedVideo]]);
+        expect(await resolveImageUrl("image:reference")).toBe(reference);
+        expect(await resolveImageUrl("image:chat")).toBe(chat);
+        expect(await resolveMediaUrl("video-reference:clip")).toBe(clip);
+        expect(await resolveMediaUrl("audio:voice")).toBe(voice);
+        expect(await resolveMediaUrl("video:unreferenced")).not.toBe(unusedVideo);
     });
 });

@@ -27,8 +27,8 @@ describe("canvas ZIP import", () => {
         const [imported] = await importCanvasProjects(new Blob([new Uint8Array(archive)]));
         const [imageKey, image] = vi.mocked(setImageBlob).mock.calls[0]!;
         const [videoKey, video] = vi.mocked(setMediaBlob).mock.calls[0]!;
-        expect(imageKey).toMatch(/^image:/);
-        expect(videoKey).toMatch(/^video:/);
+        expect(imageKey).toMatch(new RegExp(`^image:${imported!.id}/.*\\.png$`));
+        expect(videoKey).toMatch(new RegExp(`^video:${imported!.id}/.*\\.mp4$`));
         expect(imageKey).not.toBe("image:existing");
         expect(videoKey).not.toBe("video:existing");
         expect(image.type).toBe("image/png");

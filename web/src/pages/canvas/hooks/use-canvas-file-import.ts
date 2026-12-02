@@ -12,6 +12,7 @@ const VIDEO_NODE_MAX_WIDTH = 420;
 const VIDEO_NODE_MAX_HEIGHT = 420;
 const NODE_STATUS_SUCCESS = "success" as const;
 export interface CanvasFileImportParams {
+    projectId: string;
     setNodes: React.Dispatch<React.SetStateAction<CanvasNodeData[]>>;
     setSelectedNodeIds: (ids: Set<string>) => void;
     setSelectedConnectionId: (id: string | null) => void;
@@ -26,10 +27,10 @@ export interface CanvasFileImportParams {
  * Hook to manage media file upload and clipboard import onto the canvas.
  * Encapsulates creating Image, Video, Audio, and Text nodes from files and paste events.
  */
-export function useCanvasFileImport({ setNodes, setSelectedNodeIds, setSelectedConnectionId, setDialogNodeId, setContextMenu, getCanvasCenter, message, t }: CanvasFileImportParams) {
+export function useCanvasFileImport({ projectId, setNodes, setSelectedNodeIds, setSelectedConnectionId, setDialogNodeId, setContextMenu, getCanvasCenter, message, t }: CanvasFileImportParams) {
     const createImageFileNode = useCallback(
         async (file: File, position: Position) => {
-            const image = await uploadImage(file);
+            const image = await uploadImage(file, { projectId });
             const size = fitNodeSize(image.width, image.height);
             const id = `image-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             const newNode: CanvasNodeData = {
@@ -47,12 +48,12 @@ export function useCanvasFileImport({ setNodes, setSelectedNodeIds, setSelectedC
             setSelectedConnectionId(null);
             setDialogNodeId(id);
         },
-        [setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
+        [projectId, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     const createVideoFileNode = useCallback(
         async (file: File, position: Position) => {
-            const video = await uploadMediaFile(file, "video");
+            const video = await uploadMediaFile(file, "video", { projectId });
             const size = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
             const id = `video-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             setNodes((prev) => [
@@ -71,12 +72,12 @@ export function useCanvasFileImport({ setNodes, setSelectedNodeIds, setSelectedC
             setSelectedConnectionId(null);
             setDialogNodeId(id);
         },
-        [setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
+        [projectId, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     const createAudioFileNode = useCallback(
         async (file: File, position: Position) => {
-            const audio = await uploadMediaFile(file, "audio");
+            const audio = await uploadMediaFile(file, "audio", { projectId });
             const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
             const id = `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
             setNodes((prev) => [
@@ -95,7 +96,7 @@ export function useCanvasFileImport({ setNodes, setSelectedNodeIds, setSelectedC
             setSelectedConnectionId(null);
             setDialogNodeId(id);
         },
-        [setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
+        [projectId, setDialogNodeId, setNodes, setSelectedConnectionId, setSelectedNodeIds],
     );
 
     const createTextNodeFromClipboard = useCallback(

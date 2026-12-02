@@ -5,8 +5,8 @@ import { flushPendingCanvasPersist, useCanvasStore } from "@/stores/canvas/use-c
 import i18n from "@/i18n";
 
 const { write } = vi.hoisted(() => ({ write: vi.fn<() => Promise<void>>() }));
-vi.mock("@/lib/localforage-storage", () => ({
-    canvasIndexedDbStorage: { getItem: async () => null, updateItem: write },
+vi.mock("@/lib/workspace-state", () => ({
+    workspaceCanvasStorage: { getItem: async () => null, updateItem: write },
 }));
 
 it("keeps the unsaved alert until retry commits the pending canvas changes", async () => {
