@@ -62,7 +62,7 @@ jobs:
 
       - name: Upload artifact to Release
         uses: softprops/action-gh-release@v2
-        if: github.event_name == 'release'
+        if: github.ref_type == 'tag'
         with:
           files: ${{ env.ZIP_NAME }}
         env:
