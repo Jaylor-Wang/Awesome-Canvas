@@ -3,8 +3,10 @@ import { devtools, persist, type PersistStorage, type StorageValue } from "zusta
 
 import { nanoid } from "nanoid";
 import i18n from "@/i18n";
-import { workspaceCanvasStorage } from "@/lib/workspace-state";
+import { workspaceCanvasStorage, type WorkspaceProjectLoadError } from "@/lib/workspace-state";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
+import { getGatewayEndpoint } from "@/services/gateway-endpoint";
+import { WorkspaceStorageError } from "@/services/workspace-storage";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
 export type CanvasProject = {
@@ -30,6 +32,10 @@ type CanvasStore = {
     hydrated: boolean;
     hydrationError: Error | null;
     persistError: Error | null;
+    loadErrors: WorkspaceProjectLoadError[];
+    conflictProjectIds: string[];
+    multiTabConflictProjectIds: string[];
+    projectReloadSeq: Record<string, number>;
     projects: CanvasProject[];
     deletedProjects: CanvasDeletedProject[];
     createProject: (title?: string) => string;
@@ -47,11 +53,137 @@ type PersistedCanvasState = Pick<CanvasStore, "projects" | "deletedProjects">;
 const emptyPersistedState: PersistedCanvasState = { projects: [], deletedProjects: [] };
 let persistScheduled = false;
 let queuedPersistState = emptyPersistedState;
-let pendingPersistName = CANVAS_STORE_KEY;
-let pendingVersion: number | undefined;
-let pendingChanges: Array<(state: PersistedCanvasState) => PersistedCanvasState> = [];
+let suppressNextPersist = false;
+const pendingProjectWrites = new Map<string, CanvasProject>();
+const inFlightProjectWrites = new Set<string>();
+const pendingDeletions = new Map<string, CanvasDeletedProject>();
 let activeWrite: Promise<void> | null = null;
 const beforeFlushListeners = new Set<() => void>();
+const openProjectCounts = new Map<string, number>();
+const openPeerTabs = new Map<string, Set<string>>();
+const remoteUpdatedProjects = new Set<string>();
+
+type SyncChannelMessage =
+    | { type: "project-opened"; projectId: string; tabId: string }
+    | { type: "project-active"; projectId: string; tabId: string }
+    | { type: "project-closed"; projectId: string; tabId: string }
+    | { type: "project-saved"; projectId: string; tabId: string }
+    | { type: "projects-deleted"; ids: string[]; tabId: string };
+
+const tabId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : nanoid();
+const syncChannel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(`awesome-canvas:project-sync:${getGatewayEndpoint()}`) : null;
+
+function postSyncMessage(message: SyncChannelMessage) {
+    try {
+        syncChannel?.postMessage(message);
+    } catch {
+        // Ignore closed or unavailable BroadcastChannel instances.
+    }
+}
+
+function removeId(list: string[], id: string) {
+    return list.includes(id) ? list.filter((item) => item !== id) : list;
+}
+
+function computeMultiTabConflictIds(): string[] {
+    const ids = new Set<string>();
+    for (const [projectId, count] of openProjectCounts) {
+        if (count <= 0) continue;
+        if ((openPeerTabs.get(projectId)?.size ?? 0) > 0 || remoteUpdatedProjects.has(projectId)) {
+            ids.add(projectId);
+        }
+    }
+    return [...ids];
+}
+
+function syncMultiTabConflictState() {
+    const next = computeMultiTabConflictIds();
+    const prev = useCanvasStore.getState().multiTabConflictProjectIds;
+    if (prev.length === next.length && prev.every((id, index) => id === next[index])) return;
+    useCanvasStore.setState({ multiTabConflictProjectIds: next });
+}
+
+function withSuppressedPersist(apply: () => void) {
+    suppressNextPersist = true;
+    try {
+        apply();
+        const { projects, deletedProjects } = useCanvasStore.getState();
+        queuedPersistState = { projects, deletedProjects };
+    } finally {
+        suppressNextPersist = false;
+    }
+}
+
+if (syncChannel) {
+    syncChannel.onmessage = (event: MessageEvent<SyncChannelMessage>) => {
+        const msg = event.data;
+        if (!msg || msg.tabId === tabId) return;
+        if (msg.type === "project-opened" || msg.type === "project-active") {
+            let peers = openPeerTabs.get(msg.projectId);
+            if (!peers) {
+                peers = new Set();
+                openPeerTabs.set(msg.projectId, peers);
+            }
+            peers.add(msg.tabId);
+            if (msg.type === "project-opened" && (openProjectCounts.get(msg.projectId) ?? 0) > 0) {
+                postSyncMessage({ type: "project-active", projectId: msg.projectId, tabId });
+            }
+            syncMultiTabConflictState();
+            return;
+        }
+        if (msg.type === "project-closed") {
+            const peers = openPeerTabs.get(msg.projectId);
+            if (peers) {
+                peers.delete(msg.tabId);
+                if (!peers.size) openPeerTabs.delete(msg.projectId);
+            }
+            syncMultiTabConflictState();
+            return;
+        }
+        if (msg.type === "project-saved") {
+            if ((openProjectCounts.get(msg.projectId) ?? 0) > 0) {
+                remoteUpdatedProjects.add(msg.projectId);
+                syncMultiTabConflictState();
+            } else if (!hasPendingCanvasWrite(msg.projectId)) {
+                void refreshProjectFromWorkspace(msg.projectId).catch(() => undefined);
+            }
+            return;
+        }
+        if (msg.type === "projects-deleted") {
+            const removed = new Set(msg.ids);
+            if ([...removed].some((id) => openProjectCounts.has(id))) flushCanvasPageEdits();
+            for (const id of removed) {
+                openPeerTabs.delete(id);
+                remoteUpdatedProjects.delete(id);
+            }
+            withSuppressedPersist(() => {
+                useCanvasStore.setState((prev) => ({
+                    projects: prev.projects.filter((project) => !removed.has(project.id) || hasPendingCanvasWrite(project.id)),
+                    multiTabConflictProjectIds: computeMultiTabConflictIds(),
+                }));
+            });
+        }
+    };
+}
+
+/** Register an open project editor tab so sibling tabs can detect concurrent edits on the same project. */
+export function registerOpenCanvasProject(projectId: string): () => void {
+    const count = openProjectCounts.get(projectId) ?? 0;
+    openProjectCounts.set(projectId, count + 1);
+    if (count === 0) postSyncMessage({ type: "project-opened", projectId, tabId });
+    syncMultiTabConflictState();
+    return () => {
+        const next = (openProjectCounts.get(projectId) ?? 1) - 1;
+        if (next <= 0) {
+            openProjectCounts.delete(projectId);
+            remoteUpdatedProjects.delete(projectId);
+            postSyncMessage({ type: "project-closed", projectId, tabId });
+        } else {
+            openProjectCounts.set(projectId, next);
+        }
+        syncMultiTabConflictState();
+    };
+}
 
 /** Register a synchronous hook (e.g. active canvas page) to flush buffered edits into store before persist. */
 export function registerCanvasBeforeFlush(listener: () => void): () => void {
@@ -59,6 +191,14 @@ export function registerCanvasBeforeFlush(listener: () => void): () => void {
     return () => {
         beforeFlushListeners.delete(listener);
     };
+}
+
+export function hasPendingCanvasWrite(projectId: string): boolean {
+    return pendingProjectWrites.has(projectId) || inFlightProjectWrites.has(projectId);
+}
+
+export function isCanvasConflictError(error: unknown): boolean {
+    return error instanceof WorkspaceStorageError && error.status === 409 && (error.code === "PROJECT_CONFLICT" || error.code === "PROJECT_DELETED");
 }
 
 function changesById<T extends { id: string }>(before: T[], after: T[]) {
@@ -72,71 +212,110 @@ function changesById<T extends { id: string }>(before: T[], after: T[]) {
     return changes;
 }
 
-function applyChanges<T extends { id: string }>(stored: T[], changes: Map<string, T | null>) {
-    const merged = new Map(stored.map((item) => [item.id, item]));
-    for (const [id, item] of changes) {
-        if (item) merged.set(id, item);
-        else merged.delete(id);
-    }
-    return [...merged.values()];
-}
-
 function queueProjectChanges(before: PersistedCanvasState, after: PersistedCanvasState) {
     const projects = changesById(before.projects, after.projects);
-    const previousProjects = new Map(before.projects.map((project) => [project.id, project]));
     const deletions = changesById(before.deletedProjects, after.deletedProjects);
     if (!projects.size && !deletions.size) return false;
-    pendingChanges.push((stored) => {
-        const deletedProjects = applyChanges(stored.deletedProjects ?? [], deletions);
-        const deletedIds = new Set(deletedProjects.map(({ id }) => id));
-        const merged = new Map(stored.projects.map((project) => [project.id, project]));
-        const added: CanvasProject[] = [];
-        for (const [id, project] of projects) {
-            if (!project || deletedIds.has(id)) {
-                merged.delete(id);
-                continue;
-            }
-            const current = merged.get(id);
-            const previous = previousProjects.get(id);
-            if (current && previous) {
-                const fields = Object.entries(project).filter(([key, value]) => previous[key as keyof CanvasProject] !== value);
-                merged.set(id, { ...current, ...Object.fromEntries(fields) });
-            } else if (current) {
-                merged.set(id, project);
-            } else {
-                added.push(project);
-            }
+    let queued = false;
+    for (const [id, project] of projects) {
+        if (project) {
+            pendingProjectWrites.set(id, project);
+            pendingDeletions.delete(id);
+            queued = true;
         }
-        return { projects: [...added, ...merged.values()].filter(({ id }) => !deletedIds.has(id)), deletedProjects };
-    });
-    return true;
+    }
+    for (const [id, deletion] of deletions) {
+        if (deletion) {
+            pendingProjectWrites.delete(id);
+            pendingDeletions.set(id, deletion);
+            queued = true;
+        }
+    }
+    return queued;
 }
 
-function commitPendingPersistNow(): Promise<void> {
+function getFlushableWrites() {
+    const conflicted = new Set(useCanvasStore.getState().conflictProjectIds);
+    return [...pendingProjectWrites.entries()].filter(([id]) => !conflicted.has(id));
+}
+
+function commitPendingPersistNow(options?: { keepalive?: boolean }): Promise<void> {
     persistScheduled = false;
-    if (activeWrite) return pendingChanges.length ? activeWrite.then(commitPendingPersistNow) : activeWrite;
-    if (!pendingChanges.length) return Promise.resolve();
-    const changes = pendingChanges;
-    const version = pendingVersion;
-    pendingChanges = [];
-    activeWrite = workspaceCanvasStorage
-        .updateItem(pendingPersistName, (current) => {
-            const stored = current ? (JSON.parse(current) as StorageValue<PersistedCanvasState>) : { state: emptyPersistedState };
-            return JSON.stringify({ state: changes.reduce((state, apply) => apply(state), stored.state), version });
-        })
-        .then(() => {
-            if (!pendingChanges.length && useCanvasStore.getState().persistError) useCanvasStore.setState({ persistError: null });
-        })
-        .catch((error: unknown) => {
-            pendingChanges = [...changes, ...pendingChanges];
-            const persistError = error instanceof Error ? error : new Error("Failed to persist canvas projects", { cause: error });
-            useCanvasStore.setState({ persistError });
-            console.error("Failed to persist canvas projects", persistError);
-            throw persistError;
-        })
-        .finally(() => {
-            activeWrite = null;
+    const writes = getFlushableWrites();
+    const deletions = [...pendingDeletions.values()];
+    if (activeWrite) {
+        return writes.length || deletions.length ? activeWrite.then(() => commitPendingPersistNow(options)) : activeWrite;
+    }
+    if (!writes.length && !deletions.length) return Promise.resolve();
+
+    for (const [id] of writes) {
+        inFlightProjectWrites.add(id);
+        pendingProjectWrites.delete(id);
+    }
+    pendingDeletions.clear();
+
+    const keepalive = Boolean(options?.keepalive);
+    const writePromises = writes.map(([id, project]) => workspaceCanvasStorage.saveProject(project, { keepalive }).then(() => id));
+    const deletePromise = deletions.length ? workspaceCanvasStorage.deleteProjects(deletions, { keepalive }).then(() => deletions.map((item) => item.id)) : null;
+
+    const batch = (async () => {
+        const [writeOutcomes, deleteOutcome] = await Promise.all([Promise.allSettled(writePromises), deletePromise ? Promise.allSettled([deletePromise]) : []]);
+
+        let firstError: Error | null = null;
+        const succeededIds: string[] = [];
+        const conflictIds = new Set(useCanvasStore.getState().conflictProjectIds);
+
+        writeOutcomes.forEach((outcome, index) => {
+            const [id, project] = writes[index]!;
+            inFlightProjectWrites.delete(id);
+            if (outcome.status === "fulfilled") {
+                succeededIds.push(id);
+                conflictIds.delete(id);
+                postSyncMessage({ type: "project-saved", projectId: id, tabId });
+                return;
+            }
+            if (!pendingProjectWrites.has(id) && !pendingDeletions.has(id)) {
+                pendingProjectWrites.set(id, project);
+            }
+            const err = outcome.reason instanceof Error ? outcome.reason : new Error("Failed to persist canvas projects", { cause: outcome.reason });
+            if (isCanvasConflictError(err)) conflictIds.add(id);
+            firstError ??= err;
         });
+
+        if (deleteOutcome[0]) {
+            const outcome = deleteOutcome[0];
+            if (outcome.status === "fulfilled") {
+                for (const id of outcome.value) conflictIds.delete(id);
+                postSyncMessage({ type: "projects-deleted", ids: outcome.value, tabId });
+            } else {
+                for (const deletion of deletions) {
+                    if (!pendingDeletions.has(deletion.id) && !pendingProjectWrites.has(deletion.id)) {
+                        pendingDeletions.set(deletion.id, deletion);
+                    }
+                }
+                const err = outcome.reason instanceof Error ? outcome.reason : new Error("Failed to persist canvas projects", { cause: outcome.reason });
+                firstError ??= err;
+            }
+        }
+
+        if (firstError) {
+            useCanvasStore.setState({ persistError: firstError, conflictProjectIds: [...conflictIds] });
+            console.error("Failed to persist canvas projects", firstError);
+            throw firstError;
+        }
+
+        const currentState = useCanvasStore.getState();
+        if (!pendingProjectWrites.size && !pendingDeletions.size && !conflictIds.size && (currentState.persistError || currentState.conflictProjectIds.length)) {
+            useCanvasStore.setState({ persistError: null, conflictProjectIds: [] });
+        } else if (succeededIds.length && currentState.conflictProjectIds.length) {
+            useCanvasStore.setState({ conflictProjectIds: [...conflictIds] });
+        }
+    })();
+
+    activeWrite = batch.finally(() => {
+        for (const [id] of writes) inFlightProjectWrites.delete(id);
+        activeWrite = null;
+    });
     return activeWrite;
 }
 
@@ -151,17 +330,41 @@ export function flushCanvasPageEdits() {
 }
 
 /** 立即刷盘所有待持久化的画布数据（同步排空页面层缓冲，并立刻启动单次落盘写入） */
-export function flushPendingCanvasPersist(): Promise<void> {
+export function flushPendingCanvasPersist(options?: { keepalive?: boolean }): Promise<void> {
     flushCanvasPageEdits();
-    return commitPendingPersistNow();
+    return commitPendingPersistNow(options);
+}
+
+function canUnloadWithoutPrompt() {
+    const state = useCanvasStore.getState();
+    if (state.persistError || state.conflictProjectIds.length > 0 || activeWrite) return false;
+    const pendingProjects = [...pendingProjectWrites.values()];
+    const deletions = [...pendingDeletions.values()];
+    if (!pendingProjects.length && !deletions.length) return true;
+    if (workspaceCanvasStorage.canKeepaliveBatch) {
+        return workspaceCanvasStorage.canKeepaliveBatch(pendingProjects, deletions);
+    }
+    if (pendingProjects.some((project) => !(workspaceCanvasStorage.canKeepaliveProject?.(project) ?? false))) return false;
+    if (deletions.length && !(workspaceCanvasStorage.canKeepaliveDeletions?.(deletions) ?? false)) return false;
+    return true;
 }
 
 if (typeof window !== "undefined") {
-    window.addEventListener("beforeunload", () => {
-        void flushPendingCanvasPersist().catch(() => undefined);
+    window.addEventListener("beforeunload", (event) => {
+        flushCanvasPageEdits();
+        const hasPending = getFlushableWrites().length > 0 || pendingDeletions.size > 0;
+        const safeUnload = canUnloadWithoutPrompt();
+        if (hasPending) void commitPendingPersistNow({ keepalive: true }).catch(() => undefined);
+        if (!safeUnload) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
     });
     window.addEventListener("pagehide", () => {
-        void flushPendingCanvasPersist().catch(() => undefined);
+        void flushPendingCanvasPersist({ keepalive: true }).catch(() => undefined);
+        for (const projectId of openProjectCounts.keys()) {
+            postSyncMessage({ type: "project-closed", projectId, tabId });
+        }
     });
 }
 if (typeof document !== "undefined") {
@@ -179,16 +382,15 @@ const canvasStorage: PersistStorage<CanvasStore> = {
         queuedPersistState = parsed ? { projects: parsed.state.projects, deletedProjects: parsed.state.deletedProjects ?? [] } : emptyPersistedState;
         return parsed;
     },
-    setItem: (name, value) => {
+    setItem: (_name, value) => {
         // A failed or pending read must not be replaced with the initial empty state.
-        if (!useCanvasStore.getState().hydrated) return;
+        if (suppressNextPersist || !useCanvasStore.getState().hydrated) return;
         const nextState = value.state as PersistedCanvasState;
         const previous = queuedPersistState;
         queuedPersistState = nextState;
         if (previous.projects === nextState.projects && previous.deletedProjects === nextState.deletedProjects) return;
         if (!queueProjectChanges(previous, nextState)) return;
-        pendingPersistName = name;
-        pendingVersion = value.version;
+        if (!getFlushableWrites().length && !pendingDeletions.size) return;
         // Coalesce same-tick store updates (e.g. nodes + viewport flush) without adding a second debounce layer on top of page-level debouncing.
         if (!persistScheduled) {
             persistScheduled = true;
@@ -200,7 +402,9 @@ const canvasStorage: PersistStorage<CanvasStore> = {
     removeItem: async (name) => {
         persistScheduled = false;
         if (activeWrite) await activeWrite.catch(() => undefined);
-        pendingChanges = [];
+        pendingProjectWrites.clear();
+        inFlightProjectWrites.clear();
+        pendingDeletions.clear();
         queuedPersistState = emptyPersistedState;
         await workspaceCanvasStorage.removeItem(name);
     },
@@ -213,6 +417,10 @@ export const useCanvasStore = create<CanvasStore>()(
                 hydrated: false,
                 hydrationError: null,
                 persistError: null,
+                loadErrors: [],
+                conflictProjectIds: [],
+                multiTabConflictProjectIds: [],
+                projectReloadSeq: {},
                 projects: [],
                 deletedProjects: [],
                 createProject: (title = i18n.t("canvas.project.untitled")) => {
@@ -300,7 +508,7 @@ export const useCanvasStore = create<CanvasStore>()(
                         useCanvasStore.setState({ hydrated: false, hydrationError });
                         return;
                     }
-                    useCanvasStore.setState({ hydrated: true, hydrationError: null });
+                    useCanvasStore.setState({ hydrated: true, hydrationError: null, loadErrors: workspaceCanvasStorage.getLoadErrors?.() ?? [] });
                 },
             },
         ),
@@ -308,13 +516,103 @@ export const useCanvasStore = create<CanvasStore>()(
     ),
 );
 
+export async function refreshProjectFromWorkspace(id: string, discardDraft = false): Promise<CanvasProject | null> {
+    const currentProject = () => useCanvasStore.getState().openProject(id);
+    const before = currentProject();
+    const endpoint = getGatewayEndpoint();
+    const canApply = () => endpoint === getGatewayEndpoint() && currentProject() === before && !inFlightProjectWrites.has(id) && (discardDraft || !pendingProjectWrites.has(id)) && !pendingDeletions.has(id);
+    if (!workspaceCanvasStorage.readProject) return currentProject();
+    if (!canApply()) {
+        if (discardDraft) throw new Error("Project changed while reloading");
+        return currentProject();
+    }
+    const project = await workspaceCanvasStorage.readProject<CanvasProject>(id, canApply);
+    if (!canApply()) {
+        if (discardDraft) throw new Error("Project changed while reloading");
+        return currentProject();
+    }
+    if (discardDraft) pendingProjectWrites.delete(id);
+    withSuppressedPersist(() => {
+        useCanvasStore.setState((state) => {
+            const exists = state.projects.some((item) => item.id === id);
+            if (!project) {
+                remoteUpdatedProjects.delete(id);
+                return {
+                    projects: state.projects.filter((item) => item.id !== id),
+                    conflictProjectIds: removeId(state.conflictProjectIds, id),
+                    multiTabConflictProjectIds: computeMultiTabConflictIds(),
+                };
+            }
+            return {
+                projects: exists ? state.projects.map((item) => (item.id === id ? project : item)) : [project, ...state.projects],
+            };
+        });
+    });
+    return project;
+}
+
+export async function reloadConflictProject(id: string): Promise<CanvasProject | null> {
+    if (!useCanvasStore.getState().conflictProjectIds.includes(id)) return useCanvasStore.getState().openProject(id);
+    flushCanvasPageEdits();
+    if (inFlightProjectWrites.has(id)) throw new Error("Project is still saving");
+    const project = await refreshProjectFromWorkspace(id, true);
+    remoteUpdatedProjects.delete(id);
+    useCanvasStore.setState((state) => {
+        const conflictProjectIds = removeId(state.conflictProjectIds, id);
+        const clearPersistError = !pendingProjectWrites.size && !pendingDeletions.size && !conflictProjectIds.length;
+        return {
+            conflictProjectIds,
+            multiTabConflictProjectIds: computeMultiTabConflictIds(),
+            ...(clearPersistError ? { persistError: null } : {}),
+            projectReloadSeq: { ...state.projectReloadSeq, [id]: (state.projectReloadSeq[id] ?? 0) + 1 },
+        };
+    });
+    return project;
+}
+
+export async function overwriteConflictProject(id: string): Promise<void> {
+    if (!useCanvasStore.getState().conflictProjectIds.includes(id) || inFlightProjectWrites.has(id)) return;
+    flushCanvasPageEdits();
+    const project = pendingProjectWrites.get(id);
+    if (!project) return;
+    pendingProjectWrites.delete(id);
+    inFlightProjectWrites.add(id);
+    try {
+        await workspaceCanvasStorage.saveProject(project, { force: true });
+        remoteUpdatedProjects.delete(id);
+        postSyncMessage({ type: "project-saved", projectId: id, tabId });
+        useCanvasStore.setState((state) => {
+            const conflictProjectIds = removeId(state.conflictProjectIds, id);
+            const clearPersistError = !pendingProjectWrites.size && !pendingDeletions.size && !conflictProjectIds.length;
+            return {
+                conflictProjectIds,
+                multiTabConflictProjectIds: computeMultiTabConflictIds(),
+                ...(clearPersistError ? { persistError: null } : {}),
+            };
+        });
+    } catch (error) {
+        if (!pendingProjectWrites.has(id)) pendingProjectWrites.set(id, project);
+        const persistError = error instanceof Error ? error : new Error("Failed to persist canvas projects", { cause: error });
+        useCanvasStore.setState({ persistError });
+        throw persistError;
+    } finally {
+        inFlightProjectWrites.delete(id);
+    }
+    if (getFlushableWrites().length || pendingDeletions.size) await commitPendingPersistNow();
+}
+
 export async function readSavedCanvasProjects(): Promise<CanvasProject[]> {
-    const value = await workspaceCanvasStorage.getItem(CANVAS_STORE_KEY);
+    const value = await workspaceCanvasStorage.getItem(CANVAS_STORE_KEY, { syncRevisions: false });
     return value ? (JSON.parse(value) as StorageValue<PersistedCanvasState>).state.projects : [];
 }
 
 export function retryCanvasHydration() {
     if (!useCanvasStore.getState().hydrationError) return;
+    useCanvasStore.setState({ hydrationError: null });
+    return useCanvasStore.persist.rehydrate();
+}
+
+export function rehydrateCanvasStore() {
     useCanvasStore.setState({ hydrationError: null });
     return useCanvasStore.persist.rehydrate();
 }

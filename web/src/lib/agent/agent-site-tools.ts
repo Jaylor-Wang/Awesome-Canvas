@@ -2,7 +2,7 @@ import type { NavigateFunction } from "react-router-dom";
 
 import i18n from "@/i18n";
 import { nanoid } from "nanoid";
-import { createDefaultTemplates, usePromptTemplateStore } from "@/stores/use-prompt-template-store";
+import { usePromptTemplateStore } from "@/stores/use-prompt-template-store";
 import { useMcpStore } from "@/stores/use-mcp-store";
 import { CanvasNodeType } from "@/types/canvas";
 import type { CanvasAgentOp } from "@/lib/canvas/canvas-agent-ops";
@@ -206,8 +206,10 @@ function listCanvasProjects(input: SiteToolInput) {
 }
 
 async function searchPrompts(input: SiteToolInput) {
-    const storeTemplates = usePromptTemplateStore.getState().templates;
-    const allTemplates = storeTemplates && storeTemplates.length > 0 ? storeTemplates : createDefaultTemplates();
+    const { templates, hydrated, hydrationError } = usePromptTemplateStore.getState();
+    if (hydrationError) throw new Error(i18n.t("templates.storageLoadFailed"));
+    if (!hydrated) throw new Error(i18n.t("templates.storageLoading"));
+    const allTemplates = templates;
     const keyword = String(input.keyword || "")
         .trim()
         .toLowerCase();

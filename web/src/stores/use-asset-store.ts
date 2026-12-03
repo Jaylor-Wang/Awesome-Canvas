@@ -48,6 +48,11 @@ export function retryAssetHydration() {
     return useAssetStore.persist.rehydrate();
 }
 
+export function rehydrateAssetStore() {
+    useAssetStore.setState({ hydrationError: null });
+    return useAssetStore.persist.rehydrate();
+}
+
 // 卡片用缩略图渲染，自定义封面（远程地址或单独上传的封面）保持原样。
 export function assetCoverUrl(asset: Asset) {
     const own = asset.kind === "image" ? asset.data.dataUrl : "";

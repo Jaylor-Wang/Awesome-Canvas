@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { nanoid } from "nanoid";
+import i18n from "@/i18n";
 import { workspaceRecordStorage } from "@/lib/workspace-state";
 
 export type PromptTemplateType = "image" | "video";
@@ -68,6 +69,9 @@ export function createDefaultTemplates(): PromptTemplate[] {
 
 type PromptTemplateStore = {
     hydrated: boolean;
+    hydrationError: Error | null;
+    persistError: Error | null;
+    initialized: boolean;
     templates: PromptTemplate[];
     addTemplate: (item: Omit<PromptTemplate, "id" | "createdAt" | "updatedAt">) => PromptTemplate;
     updateTemplate: (id: string, patch: Partial<Omit<PromptTemplate, "id" | "createdAt">>) => void;
@@ -75,30 +79,91 @@ type PromptTemplateStore = {
     resetToDefaults: () => void;
 };
 
+type PersistedPromptTemplates = Pick<PromptTemplateStore, "templates" | "initialized">;
+
 const PROMPT_TEMPLATE_STORE_KEY = "infinite-canvas:prompt_template_store";
+let lastTemplates: PromptTemplate[] | undefined;
+let pendingTemplateWrite: Promise<void> = Promise.resolve();
+let templateWriteInFlight = false;
+
+function assertTemplatesReady(state: PromptTemplateStore) {
+    if (!state.hydrated) throw new Error(i18n.t(state.hydrationError ? "templates.storageLoadFailed" : "templates.storageLoading"));
+}
+
+function persistTemplates(name: string, value: StorageValue<PersistedPromptTemplates>) {
+    const write = Promise.resolve(workspaceRecordStorage.setItem(name, JSON.stringify(value)))
+        .then(
+            () => {
+                if (pendingTemplateWrite === write) usePromptTemplateStore.setState({ persistError: null });
+            },
+            (error: unknown) => {
+                const persistError = error instanceof Error ? error : new Error("Failed to save prompt templates", { cause: error });
+                console.error("Failed to save prompt templates", persistError);
+                if (pendingTemplateWrite === write) usePromptTemplateStore.setState({ persistError });
+                throw persistError;
+            },
+        )
+        .finally(() => {
+            if (pendingTemplateWrite === write) templateWriteInFlight = false;
+        });
+    templateWriteInFlight = true;
+    pendingTemplateWrite = write;
+    return write;
+}
+
+export function flushPromptTemplates() {
+    return pendingTemplateWrite;
+}
+
+export function retryPromptTemplateHydration() {
+    if (!usePromptTemplateStore.getState().hydrationError) return;
+    usePromptTemplateStore.setState({ hydrationError: null });
+    return usePromptTemplateStore.persist.rehydrate();
+}
+
+export function rehydratePromptTemplateStore() {
+    usePromptTemplateStore.setState({ hydrationError: null, initialized: false });
+    return usePromptTemplateStore.persist.rehydrate();
+}
+
+export function retryPromptTemplatePersist() {
+    const state = usePromptTemplateStore.getState();
+    if (!state.hydrated) return Promise.resolve();
+    return persistTemplates(PROMPT_TEMPLATE_STORE_KEY, {
+        state: { templates: state.templates, initialized: true },
+        version: 0,
+    });
+}
 
 const templateStorage: PersistStorage<PromptTemplateStore> = {
     getItem: async (name) => {
         const value = await workspaceRecordStorage.getItem(name);
-        if (!value) return null;
-        try {
-            return JSON.parse(value) as StorageValue<PromptTemplateStore>;
-        } catch {
-            return null;
-        }
+        if (value === null) return null;
+        const parsed = JSON.parse(value) as StorageValue<PersistedPromptTemplates>;
+        if (!Array.isArray(parsed?.state?.templates)) throw new Error("Invalid prompt templates");
+        return {
+            ...parsed,
+            state: { templates: parsed.state.templates, initialized: true } as PromptTemplateStore,
+        };
     },
     setItem: (name, value) => {
-        if (usePromptTemplateStore.getState().hydrated) return workspaceRecordStorage.setItem(name, JSON.stringify(value)).catch((error: unknown) => console.error("Failed to save prompt templates", error));
+        if (!usePromptTemplateStore.getState().hydrated || value.state.templates === lastTemplates) return;
+        lastTemplates = value.state.templates;
+        void persistTemplates(name, { state: { templates: value.state.templates, initialized: true }, version: value.version ?? 0 }).catch(() => undefined);
     },
     removeItem: (name) => workspaceRecordStorage.removeItem(name),
 };
 
 export const usePromptTemplateStore = create<PromptTemplateStore>()(
     persist(
-        (set) => ({
+        (set, get) => ({
             hydrated: false,
-            templates: createDefaultTemplates(),
+            hydrationError: null,
+            persistError: null,
+            initialized: false,
+            templates: [],
             addTemplate: (item) => {
+                assertTemplatesReady(get());
                 const now = new Date().toISOString();
                 const newTpl: PromptTemplate = {
                     ...item,
@@ -106,35 +171,61 @@ export const usePromptTemplateStore = create<PromptTemplateStore>()(
                     createdAt: now,
                     updatedAt: now,
                 };
-                set((state) => ({ templates: [newTpl, ...state.templates] }));
+                set((state) => ({ templates: [newTpl, ...state.templates], initialized: true }));
                 return newTpl;
             },
             updateTemplate: (id, patch) => {
+                assertTemplatesReady(get());
                 set((state) => ({
                     templates: state.templates.map((tpl) => (tpl.id === id ? { ...tpl, ...patch, updatedAt: new Date().toISOString() } : tpl)),
+                    initialized: true,
                 }));
             },
             removeTemplate: (id) => {
+                assertTemplatesReady(get());
                 set((state) => ({
                     templates: state.templates.filter((tpl) => tpl.id !== id),
+                    initialized: true,
                 }));
             },
             resetToDefaults: () => {
-                set({ templates: createDefaultTemplates() });
+                assertTemplatesReady(get());
+                set({ templates: createDefaultTemplates(), initialized: true });
             },
         }),
         {
             name: PROMPT_TEMPLATE_STORE_KEY,
             storage: templateStorage,
-            partialize: (state) => ({ templates: state.templates }) as StorageValue<PromptTemplateStore>["state"],
-            onRehydrateStorage: () => (state) => {
-                if (state) {
-                    state.hydrated = true;
-                    if (!state.templates || state.templates.length === 0) {
-                        state.templates = createDefaultTemplates();
-                    }
+            partialize: (state) => ({ templates: state.templates, initialized: state.initialized }) as StorageValue<PromptTemplateStore>["state"],
+            merge: (saved, current) => {
+                const persisted = saved as Partial<PersistedPromptTemplates> | undefined;
+                if (!persisted) return current;
+                return {
+                    ...current,
+                    templates: persisted.templates ?? current.templates,
+                    initialized: persisted.initialized ?? true,
+                };
+            },
+            onRehydrateStorage: () => (state, error) => {
+                if (!state) {
+                    const hydrationError = error instanceof Error ? error : new Error("Failed to load prompt templates", { cause: error });
+                    console.error("Failed to load prompt templates", hydrationError);
+                    usePromptTemplateStore.setState({ hydrated: false, hydrationError });
+                    return;
                 }
+                const templates = state.initialized ? state.templates : createDefaultTemplates();
+                lastTemplates = templates;
+                usePromptTemplateStore.setState({ hydrated: true, hydrationError: null, initialized: true, templates });
             },
         },
     ),
 );
+
+if (typeof window !== "undefined") {
+    window.addEventListener("beforeunload", (event) => {
+        if (templateWriteInFlight || usePromptTemplateStore.getState().persistError) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
+    });
+}

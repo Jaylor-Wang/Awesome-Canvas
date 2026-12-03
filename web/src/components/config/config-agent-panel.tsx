@@ -5,8 +5,9 @@ import { useTranslation } from "react-i18next";
 
 import { useCopyText } from "@/hooks/use-copy-text";
 import { discoverAgentConfig } from "@/services/api/canvas-mcp";
+import { getDefaultGatewayEndpoint, getGatewayEndpoint, subscribeGatewayEndpointChange } from "@/services/gateway-endpoint";
 
-const DEFAULT_MCP_ENDPOINT = "http://127.0.0.1:17371";
+const DEFAULT_MCP_ENDPOINT = getDefaultGatewayEndpoint();
 const DSH_INSTALL_CMD = "dsh plugin --profile web add dsh-awesome-canvas";
 
 export function ConfigAgentPanel() {
@@ -30,11 +31,12 @@ export function ConfigAgentPanel() {
     const fetchGatewayConfig = useCallback(async () => {
         setLoading(true);
         try {
-            const currentEndpoint = (typeof localStorage !== "undefined" && localStorage.getItem("canvas-agent-url")) || DEFAULT_MCP_ENDPOINT;
+            const currentEndpoint = getGatewayEndpoint();
+            setEndpoint(currentEndpoint);
             const res = await discoverAgentConfig(currentEndpoint);
             if (res && res.ok) {
                 setOnline(true);
-                setEndpoint(res.url || currentEndpoint);
+                setEndpoint(currentEndpoint.startsWith("/") ? currentEndpoint : res.url || currentEndpoint);
                 if (res.token) {
                     setToken(res.token);
                     if (typeof localStorage !== "undefined") localStorage.setItem("canvas-agent-token", res.token);
@@ -57,6 +59,9 @@ export function ConfigAgentPanel() {
 
     useEffect(() => {
         void fetchGatewayConfig();
+        return subscribeGatewayEndpointChange(() => {
+            void fetchGatewayConfig();
+        });
     }, [fetchGatewayConfig]);
 
     useEffect(() => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { App, Button } from "antd";
+import { Alert, App, Button } from "antd";
 import { Download, FileUp, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -22,6 +22,7 @@ export default function CanvasPage() {
     const autoOpenRef = useRef(false);
     const hydrated = useCanvasStore((state) => state.hydrated);
     const hydrationError = useCanvasStore((state) => state.hydrationError);
+    const loadErrors = useCanvasStore((state) => state.loadErrors);
     const projects = useCanvasStore((state) => state.projects);
     const createProject = useCanvasStore((state) => state.createProject);
     const importProject = useCanvasStore((state) => state.importProject);
@@ -104,6 +105,7 @@ export default function CanvasPage() {
                 </header>
 
                 <CanvasSaveError />
+                {loadErrors.length ? <Alert type="warning" showIcon title={t("canvas.partialLoadFailed", { count: loadErrors.length, ids: loadErrors.map((item) => item.id).join(", ") })} /> : null}
                 {hydrationError ? (
                     <CanvasStorageError />
                 ) : !hydrated ? (

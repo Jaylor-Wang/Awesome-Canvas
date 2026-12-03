@@ -19,7 +19,11 @@ const { mockSetItem, mockGetItem, mockRemoveItem, hydrateCanvasImagesMock, hydra
 vi.mock("@/lib/workspace-state", () => ({
     workspaceCanvasStorage: {
         getItem: (...args: unknown[]) => mockGetItem(...args),
-        updateItem: async (key: string, update: (current: string | null) => string) => mockSetItem(key, update(await mockGetItem(key))),
+        saveProject: (project: unknown) => mockSetItem("project", JSON.stringify(project)),
+        deleteProjects: () => mockRemoveItem(),
+        canKeepaliveProject: () => true,
+        canKeepaliveDeletions: () => true,
+        getLoadErrors: () => [],
         removeItem: (...args: unknown[]) => mockRemoveItem(...args),
     },
 }));

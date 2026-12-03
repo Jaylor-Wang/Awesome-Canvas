@@ -34,9 +34,12 @@ Please include:
 
 ### Local-first architecture & no third-party node plugin marketplace
 
-Per `docs/ADR.md` (ADR-006), Awesome Canvas is a local-first single-user studio:
-all canvas projects, assets, and API keys are stored locally in the browser and
-sent directly to user-configured model providers. The app does **not** load
+Awesome Canvas is a local-first single-user studio. The local `canvas-mcp`
+gateway stores projects and assets on disk under `Assets/` by default. Model
+provider settings, including API keys, are stored in the browser. The app sends
+model requests to user-configured providers.
+
+External agents integrate through standard MCP. The app does **not** load
 third-party remote canvas node plugins.
 
 ### Custom model call scripts (`model-plugin.ts`)

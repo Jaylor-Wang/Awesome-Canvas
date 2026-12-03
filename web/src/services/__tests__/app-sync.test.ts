@@ -10,7 +10,7 @@ import { defaultWebdavSyncConfig } from "@/stores/use-webdav-store";
 vi.mock("../webdav-sync", () => ({ WEBDAV_MANIFEST_FILE_NAME: "manifest.json", downloadWebdavFile: vi.fn(), uploadWebdavFile: vi.fn() }));
 vi.mock("../image-storage", () => ({ getImageBlob: vi.fn(), setImageBlob: vi.fn(), resolveImageUrl: vi.fn(), ensureImagePreview: vi.fn() }));
 vi.mock("@/lib/workspace-state", () => ({
-    workspaceCanvasStorage: { getItem: async () => null, updateItem: async () => {}, removeItem: async () => {} },
+    workspaceCanvasStorage: { getItem: async () => null, saveProject: async () => {}, deleteProjects: async () => {}, removeItem: async () => {} },
     workspaceRecordStorage: { setItem: async () => {}, removeItem: async () => {} },
     readStoredCollection: async () => null,
 }));
@@ -94,6 +94,23 @@ describe("WebDAV sync", () => {
             expect(uploaded.files).toContainEqual(expect.objectContaining({ storageKey: mediaKey }));
         } finally {
             unsubscribe();
+        }
+    });
+
+    it("does not replace a remote manifest when local projects are unreadable or conflicted", async () => {
+        await useCanvasStore.persist.rehydrate();
+        await useAssetStore.persist.rehydrate();
+        vi.mocked(downloadWebdavFile).mockClear();
+        vi.mocked(uploadWebdavFile).mockClear();
+        try {
+            useCanvasStore.setState({ loadErrors: [{ id: "broken", status: 500, error: "Unreadable" }] });
+            await expect(syncAppDataToWebdav(config)).rejects.toThrow();
+            useCanvasStore.setState({ loadErrors: [], conflictProjectIds: ["conflicted"] });
+            await expect(syncAppDataToWebdav(config)).rejects.toThrow();
+            expect(downloadWebdavFile).not.toHaveBeenCalled();
+            expect(uploadWebdavFile).not.toHaveBeenCalled();
+        } finally {
+            useCanvasStore.setState({ loadErrors: [], conflictProjectIds: [] });
         }
     });
 

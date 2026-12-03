@@ -79,6 +79,7 @@ const FILE_CONCURRENCY = 3;
 export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?: AppSyncProgress): Promise<AppSyncResult> {
     emitProgress(onProgress, { stage: "等待本地数据加载" });
     await Promise.all([waitForHydration(useCanvasStore), waitForHydration(useAssetStore)]);
+    assertCanvasReadyForSync();
 
     const [canvas, assets] = await Promise.all([
         syncDomain<CanvasDomainData>(config, onProgress, {
@@ -87,12 +88,16 @@ export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?:
             emptyData: { projects: [], deleted: [] },
             localData: () => {
                 flushCanvasPageEdits();
+                assertCanvasReadyForSync();
                 const { projects, deletedProjects } = useCanvasStore.getState();
                 return { projects, deleted: deletedProjects };
             },
             mergeData: mergeCanvasData,
             applyData: (data) => useCanvasStore.getState().replaceProjects(data.projects, data.deleted),
-            persistLocal: flushPendingCanvasPersist,
+            persistLocal: async () => {
+                await flushPendingCanvasPersist();
+                assertCanvasReadyForSync();
+            },
         }),
         syncDomain<AssetDomainData>(config, onProgress, {
             key: "assets",
@@ -120,6 +125,12 @@ export async function syncAppDataToWebdav(config: WebdavSyncConfig, onProgress?:
     };
     emitProgress(onProgress, { stage: "同步完成", status: "success" });
     return result;
+}
+
+function assertCanvasReadyForSync() {
+    const { conflictProjectIds, loadErrors } = useCanvasStore.getState();
+    if (conflictProjectIds.length) throw new Error(i18n.t("canvas.storageConflict"));
+    if (loadErrors.length) throw new Error(i18n.t("canvas.partialLoadFailed", { count: loadErrors.length, ids: loadErrors.map(({ id }) => id).join(", ") }));
 }
 
 async function syncDomain<T>(config: WebdavSyncConfig, onProgress: AppSyncProgress | undefined, options: SyncDomainOptions<T>): Promise<SyncDomainResult<T>> {

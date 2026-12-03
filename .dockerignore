@@ -9,6 +9,9 @@ docs/out
 web/.next
 web/node_modules
 web/out
+canvas-mcp/node_modules
+canvas-mcp/dist
+Assets
 *.log
 .env*
 !.env.example

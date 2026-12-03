@@ -1,24 +1,50 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPendingCanvasPersist, retryCanvasHydration, useCanvasStore } from "../use-canvas-store";
+import { WorkspaceStorageError } from "@/services/workspace-storage";
+import { flushPendingCanvasPersist, hasPendingCanvasWrite, overwriteConflictProject, reloadConflictProject, retryCanvasHydration, useCanvasStore, type CanvasProject } from "../use-canvas-store";
 
-const { getItem, setItem } = vi.hoisted(() => ({
-    getItem: vi.fn<(key: string) => Promise<string | null>>().mockResolvedValue(null),
-    setItem: vi.fn<(key: string, value: string) => Promise<void>>().mockResolvedValue(undefined),
+const { getItem, readProject, saveProject, deleteProjects, canKeepaliveProject, canKeepaliveDeletions, getLoadErrors } = vi.hoisted(() => ({
+    getItem: vi.fn<(key: string, options?: { syncRevisions?: boolean }) => Promise<string | null>>().mockResolvedValue(null),
+    readProject: vi.fn<(id: string) => Promise<CanvasProject | null>>().mockResolvedValue(null),
+    saveProject: vi.fn<(project: CanvasProject, options?: { keepalive?: boolean; force?: boolean }) => Promise<void>>().mockResolvedValue(undefined),
+    deleteProjects: vi.fn<(deletions: Array<{ id: string; deletedAt: string }>, options?: { keepalive?: boolean }) => Promise<void>>().mockResolvedValue(undefined),
+    canKeepaliveProject: vi.fn<(project: CanvasProject) => boolean>().mockReturnValue(true),
+    canKeepaliveDeletions: vi.fn<() => boolean>().mockReturnValue(true),
+    getLoadErrors: vi.fn<() => Array<{ id: string; status: number; error: string }>>().mockReturnValue([]),
 }));
+
 vi.mock("@/lib/workspace-state", () => ({
     workspaceCanvasStorage: {
         getItem,
-        updateItem: async (key: string, update: (current: string | null) => string) => setItem(key, update(await getItem(key))),
+        readProject,
+        saveProject,
+        deleteProjects,
+        canKeepaliveProject,
+        canKeepaliveDeletions,
+        getLoadErrors,
         removeItem: async () => {},
     },
 }));
 
 describe("useCanvasStore", () => {
     beforeEach(async () => {
-        await flushPendingCanvasPersist();
-        useCanvasStore.setState({ projects: [], deletedProjects: [] });
-        await flushPendingCanvasPersist();
-        setItem.mockClear();
+        await flushPendingCanvasPersist().catch(() => undefined);
+        useCanvasStore.setState({
+            hydrated: true,
+            hydrationError: null,
+            persistError: null,
+            loadErrors: [],
+            conflictProjectIds: [],
+            multiTabConflictProjectIds: [],
+            projects: [],
+            deletedProjects: [],
+        });
+        await flushPendingCanvasPersist().catch(() => undefined);
+        saveProject.mockReset().mockResolvedValue(undefined);
+        deleteProjects.mockReset().mockResolvedValue(undefined);
+        readProject.mockReset().mockResolvedValue(null);
+        canKeepaliveProject.mockReset().mockReturnValue(true);
+        canKeepaliveDeletions.mockReset().mockReturnValue(true);
+        getLoadErrors.mockReset().mockReturnValue([]);
     });
 
     it("exposes storage read failures without persisting empty data and recovers on retry", async () => {
@@ -27,17 +53,22 @@ describe("useCanvasStore", () => {
         try {
             const id = useCanvasStore.getState().createProject("Existing canvas");
             await flushPendingCanvasPersist();
-            const persisted = setItem.mock.lastCall![1];
-            setItem.mockClear();
-            getItem.mockRejectedValueOnce(error).mockResolvedValueOnce(persisted);
+            const persistedProject = saveProject.mock.lastCall![0];
+            saveProject.mockClear();
+            getItem.mockRejectedValueOnce(error).mockResolvedValueOnce(JSON.stringify({ state: { projects: [persistedProject], deletedProjects: [] }, version: 0 }));
+            getLoadErrors.mockReturnValueOnce([{ id: "broken-proj", status: 409, error: "Invalid workspace file" }]);
             useCanvasStore.setState({ hydrated: false });
 
             await useCanvasStore.persist.rehydrate();
             expect(useCanvasStore.getState()).toMatchObject({ hydrated: false, hydrationError: error });
-            expect(setItem).not.toHaveBeenCalled();
+            expect(saveProject).not.toHaveBeenCalled();
 
             await retryCanvasHydration();
-            expect(useCanvasStore.getState()).toMatchObject({ hydrated: true, hydrationError: null });
+            expect(useCanvasStore.getState()).toMatchObject({
+                hydrated: true,
+                hydrationError: null,
+                loadErrors: [{ id: "broken-proj", status: 409, error: "Invalid workspace file" }],
+            });
             expect(useCanvasStore.getState().openProject(id)?.title).toBe("Existing canvas");
         } finally {
             log.mockRestore();
@@ -48,47 +79,148 @@ describe("useCanvasStore", () => {
         const error = new Error("quota exceeded");
         const log = vi.spyOn(console, "error").mockImplementation(() => {});
         try {
-            setItem.mockRejectedValueOnce(error);
+            saveProject.mockRejectedValueOnce(error);
             const id = useCanvasStore.getState().createProject("Pending canvas");
             await expect(flushPendingCanvasPersist()).rejects.toThrow(error);
             expect(useCanvasStore.getState().persistError).toBe(error);
             const write = Promise.withResolvers<void>();
-            setItem.mockReturnValueOnce(write.promise);
+            saveProject.mockReturnValueOnce(write.promise);
             useCanvasStore.getState().renameProject(id, "Edited while unsaved");
             const retry = flushPendingCanvasPersist();
             expect(useCanvasStore.getState().persistError).toBe(error);
             write.resolve();
             await expect(retry).resolves.toBeUndefined();
             expect(useCanvasStore.getState().persistError).toBeNull();
-            expect(setItem).toHaveBeenCalledTimes(2);
-            expect(JSON.parse(setItem.mock.lastCall![1]).state.projects[0]).toMatchObject({ id, title: "Edited while unsaved" });
+            expect(saveProject).toHaveBeenCalledTimes(2);
+            expect(saveProject.mock.lastCall?.[0]).toMatchObject({ id, title: "Edited while unsaved" });
             expect(log).toHaveBeenCalledWith("Failed to persist canvas projects", error);
         } finally {
             log.mockRestore();
         }
     });
 
-    it("merges local edits with a newer shared snapshot without reviving a deleted canvas", async () => {
+    it("saves only the modified project and sends deletions independently", async () => {
         const first = useCanvasStore.getState().createProject("First");
         const second = useCanvasStore.getState().createProject("Second");
-        const deleted = useCanvasStore.getState().createProject("Deleted in another tab");
+        const deleted = useCanvasStore.getState().createProject("To delete");
         await flushPendingCanvasPersist();
-        const local = useCanvasStore.getState();
-        getItem.mockResolvedValueOnce(
-            JSON.stringify({
-                state: {
-                    projects: local.projects.filter(({ id }) => id !== deleted).map((project) => (project.id === second ? { ...project, title: "Edited in the other tab" } : project)),
-                    deletedProjects: [{ id: deleted, deletedAt: new Date().toISOString() }],
-                },
-            }),
-        );
-        local.renameProject(first, "Edited here");
-        local.renameProject(deleted, "Stale rename");
+        saveProject.mockClear();
+        deleteProjects.mockClear();
+
+        useCanvasStore.getState().renameProject(first, "Edited here");
         await flushPendingCanvasPersist();
-        const saved = JSON.parse(setItem.mock.lastCall![1]).state;
-        expect(saved.projects).toHaveLength(2);
-        expect(saved.projects).toEqual(expect.arrayContaining([expect.objectContaining({ id: first, title: "Edited here" }), expect.objectContaining({ id: second, title: "Edited in the other tab" })]));
-        expect(saved.deletedProjects).toEqual([expect.objectContaining({ id: deleted })]);
+        expect(saveProject).toHaveBeenCalledTimes(1);
+        expect(saveProject.mock.calls[0]?.[0]).toMatchObject({ id: first, title: "Edited here" });
+        expect(saveProject.mock.calls[0]?.[0].id).not.toBe(second);
+
+        saveProject.mockClear();
+        useCanvasStore.getState().deleteProjects([deleted]);
+        await flushPendingCanvasPersist();
+        expect(saveProject).not.toHaveBeenCalled();
+        expect(deleteProjects).toHaveBeenCalledTimes(1);
+        expect(deleteProjects.mock.calls[0]?.[0]).toEqual([expect.objectContaining({ id: deleted })]);
+    });
+
+    it("pauses on 409 conflict without overwriting and supports reload or explicit force overwrite", async () => {
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            const id = useCanvasStore.getState().createProject("Shared project");
+            await flushPendingCanvasPersist();
+            saveProject.mockClear();
+
+            const conflict = new WorkspaceStorageError(409, "Project changed in another window. Retry saving.", "PROJECT_CONFLICT");
+            saveProject.mockRejectedValueOnce(conflict);
+            useCanvasStore.getState().renameProject(id, "Local conflicting title");
+            await expect(flushPendingCanvasPersist()).rejects.toThrow(conflict);
+            expect(useCanvasStore.getState().conflictProjectIds).toEqual([id]);
+
+            // Further edits on the conflicted project must pause auto-save until explicitly resolved,
+            // while edits on another healthy project still save normally.
+            saveProject.mockClear();
+            const otherId = useCanvasStore.getState().createProject("Other healthy project");
+            useCanvasStore.getState().renameProject(id, "Another edit while conflicted");
+            await flushPendingCanvasPersist();
+            expect(saveProject).toHaveBeenCalledTimes(1);
+            expect(saveProject.mock.calls[0]?.[0]).toMatchObject({ id: otherId });
+            expect(useCanvasStore.getState().conflictProjectIds).toEqual([id]);
+
+            // Reload latest discards conflicting local draft without writing back.
+            const remoteVersion: CanvasProject = {
+                ...useCanvasStore.getState().openProject(id)!,
+                title: "Remote winner title",
+            };
+            readProject.mockResolvedValueOnce(remoteVersion);
+            saveProject.mockClear();
+            await reloadConflictProject(id);
+            expect(useCanvasStore.getState().openProject(id)?.title).toBe("Remote winner title");
+            expect(useCanvasStore.getState().conflictProjectIds).toEqual([]);
+            expect(useCanvasStore.getState().persistError).toBeNull();
+            expect(saveProject).not.toHaveBeenCalled();
+
+            // Explicit force overwrite sends { force: true }.
+            saveProject.mockRejectedValueOnce(conflict);
+            useCanvasStore.getState().renameProject(id, "Force my version");
+            await expect(flushPendingCanvasPersist()).rejects.toThrow(conflict);
+            saveProject.mockResolvedValueOnce(undefined);
+            await overwriteConflictProject(id);
+            expect(saveProject).toHaveBeenLastCalledWith(expect.objectContaining({ id, title: "Force my version" }), { force: true });
+            expect(useCanvasStore.getState().conflictProjectIds).toEqual([]);
+            expect(useCanvasStore.getState().persistError).toBeNull();
+        } finally {
+            log.mockRestore();
+        }
+    });
+
+    it("retains the local draft if reloading a conflict fails", async () => {
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            const id = useCanvasStore.getState().createProject("Shared project");
+            await flushPendingCanvasPersist();
+            saveProject.mockRejectedValueOnce(new WorkspaceStorageError(409, "Changed elsewhere", "PROJECT_CONFLICT"));
+            useCanvasStore.getState().renameProject(id, "Unsaved draft");
+            await expect(flushPendingCanvasPersist()).rejects.toThrow("Changed elsewhere");
+            readProject.mockRejectedValueOnce(new Error("Read failed"));
+            await expect(reloadConflictProject(id)).rejects.toThrow("Read failed");
+            expect(hasPendingCanvasWrite(id)).toBe(true);
+            expect(useCanvasStore.getState().openProject(id)?.title).toBe("Unsaved draft");
+            await overwriteConflictProject(id);
+            expect(saveProject).toHaveBeenLastCalledWith(expect.objectContaining({ id, title: "Unsaved draft" }), { force: true });
+        } finally {
+            log.mockRestore();
+        }
+    });
+
+    it("tracks in-flight project writes so opening a newly created project does not race with GET", async () => {
+        const write = Promise.withResolvers<void>();
+        saveProject.mockReturnValueOnce(write.promise);
+        const id = useCanvasStore.getState().createProject("In-flight project");
+        expect(hasPendingCanvasWrite(id)).toBe(true);
+        const flushing = flushPendingCanvasPersist();
+        expect(hasPendingCanvasWrite(id)).toBe(true);
+        write.resolve();
+        await flushing;
+        expect(hasPendingCanvasWrite(id)).toBe(false);
+    });
+
+    it("uses keepalive on pagehide/beforeunload and blocks unload only when keepalive cannot cover pending changes", async () => {
+        const id = useCanvasStore.getState().createProject("Unload test");
+        await flushPendingCanvasPersist();
+        saveProject.mockClear();
+
+        useCanvasStore.getState().renameProject(id, "Keepalive edit");
+        const safeEvent = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(safeEvent);
+        expect(safeEvent.defaultPrevented).toBe(false);
+        expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({ id, title: "Keepalive edit" }), { keepalive: true });
+        await flushPendingCanvasPersist();
+        saveProject.mockClear();
+
+        canKeepaliveProject.mockReturnValueOnce(false);
+        useCanvasStore.getState().renameProject(id, "Too large for keepalive");
+        const unsafeEvent = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(unsafeEvent);
+        expect(unsafeEvent.defaultPrevented).toBe(true);
+        await flushPendingCanvasPersist();
     });
 
     it("can create a new project with defaults", () => {

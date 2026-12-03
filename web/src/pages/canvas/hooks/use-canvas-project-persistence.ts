@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject
 
 import { hydrateAssistantImages, hydrateCanvasImages, resetInterruptedGeneration } from "@/lib/canvas/canvas-generation-helpers";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import { registerCanvasBeforeFlush, type CanvasProject } from "@/stores/canvas/use-canvas-store";
+import { workspaceCanvasStorage } from "@/lib/workspace-state";
+import { hasPendingCanvasWrite, refreshProjectFromWorkspace, registerCanvasBeforeFlush, registerOpenCanvasProject, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 import type { CanvasHistoryEntry } from "./use-canvas-history-types";
 
@@ -81,6 +82,7 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
 
     const [restoreError, setRestoreError] = useState<Error | null>(null);
     const [restoreAttempt, setRestoreAttempt] = useState(0);
+    const projectReloadSeq = useCanvasStore((state) => state.projectReloadSeq[projectId] ?? 0);
     const retryProjectRestore = () => {
         setRestoreError(null);
         setRestoreAttempt((attempt) => attempt + 1);
@@ -128,6 +130,11 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
         [persistDocumentChanges, projectId, updateProject, viewportRef],
     );
 
+    useEffect(() => {
+        if (!hydrated) return;
+        return registerOpenCanvasProject(projectId);
+    }, [hydrated, projectId]);
+
     // Restore project state with explicit cancellation so a slow hydration for project A can never overwrite project B.
     useEffect(() => {
         if (!hydrated) return;
@@ -135,13 +142,8 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
         loadedProjectIdRef.current = null;
         projectLoadedRef.current = false;
         setProjectLoaded(false);
-        const project = openProject(projectId);
-        if (!project) {
-            onMissingProjectRef.current();
-            return;
-        }
 
-        const restore = async () => {
+        const restoreProject = async (project: CanvasProject) => {
             const restoredNodes = await hydrateCanvasImages(resetInterruptedGeneration(project.nodes));
             if (cancelled) return;
             const restoredSessions = await hydrateAssistantImages(project.chatSessions || []);
@@ -168,15 +170,38 @@ export function useCanvasProjectPersistence(params: UseCanvasProjectPersistenceP
             projectLoadedRef.current = true;
             setProjectLoaded(true);
         };
+
+        const runRestore = async () => {
+            const canRefreshFromDisk = Boolean(workspaceCanvasStorage.readProject) && !hasPendingCanvasWrite(projectId);
+            const project = canRefreshFromDisk ? await refreshProjectFromWorkspace(projectId) : openProject(projectId);
+            if (cancelled) return;
+            if (!project) {
+                onMissingProjectRef.current();
+                return;
+            }
+            await restoreProject(project);
+        };
+
         setRestoreError(null);
-        void restore().catch((error: unknown) => {
-            if (!cancelled) setRestoreError(error instanceof Error ? error : new Error("Failed to restore canvas project", { cause: error }));
-        });
+        if (!workspaceCanvasStorage.readProject || hasPendingCanvasWrite(projectId)) {
+            const project = openProject(projectId);
+            if (!project) {
+                onMissingProjectRef.current();
+                return;
+            }
+            void restoreProject(project).catch((error: unknown) => {
+                if (!cancelled) setRestoreError(error instanceof Error ? error : new Error("Failed to restore canvas project", { cause: error }));
+            });
+        } else {
+            void runRestore().catch((error: unknown) => {
+                if (!cancelled) setRestoreError(error instanceof Error ? error : new Error("Failed to restore canvas project", { cause: error }));
+            });
+        }
 
         return () => {
             cancelled = true;
         };
-    }, [hydrated, openProject, projectId, restoreAttempt, setActiveChatId, setBackgroundMode, setChatSessions, setConnections, setNodes, setProjectLoaded, setShowImageInfo, setViewport]);
+    }, [hydrated, openProject, projectId, projectReloadSeq, restoreAttempt, setActiveChatId, setBackgroundMode, setChatSessions, setConnections, setNodes, setProjectLoaded, setShowImageInfo, setViewport]);
 
     useEffect(() => {
         if (!projectLoaded || loadedProjectIdRef.current !== projectId || historyPausedRef.current) return;

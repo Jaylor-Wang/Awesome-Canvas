@@ -3,7 +3,9 @@ services:
     image: ghcr.io/jaylor-wang/awesome-canvas:latest
     container_name: awesome-canvas
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./Assets:/app/Assets
     restart: unless-stopped
     # 统计分析（可选，默认关闭）。每家一个独立变量，填了谁就启用谁，可同时启用多家：
     # environment:

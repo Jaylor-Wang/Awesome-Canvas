@@ -1,5 +1,6 @@
 import i18n from "@/i18n";
 import type { CanvasAgentSnapshot } from "@/lib/canvas/canvas-agent-ops";
+import { resolveGatewayWsUrl } from "@/services/gateway-endpoint";
 
 type McpConfigResponse = {
     ok?: boolean;
@@ -49,7 +50,7 @@ export function connectCanvasBridge(endpoint: string, token: string, clientId: s
     disconnectCanvasBridge();
     activeCallbacks = typeof callbacks === "function" ? { onToolCall: callbacks } : callbacks || null;
     try {
-        const wsUrl = `${endpoint.replace(/^http/i, "ws")}/canvas-bridge?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`;
+        const wsUrl = resolveGatewayWsUrl(endpoint, `/canvas-bridge?token=${encodeURIComponent(token)}&clientId=${encodeURIComponent(clientId)}`);
         const ws = new WebSocket(wsUrl);
         activeBridgeSocket = ws;
 

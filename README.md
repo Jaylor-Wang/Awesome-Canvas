@@ -62,7 +62,9 @@ npm run dev
 
 启动后在浏览器中访问 `http://localhost:3000`。
 
-工程文档保存在仓库的 `Assets/<工程 ID>/project.json`，生成文件按类型保存在同一工程下。网关可通过 `CANVAS_ASSETS_DIR` 指定其他目录，重启时会继续使用配置的路径。旧浏览器工程不参与自动迁移。应用内删除工程会将其从列表移除，磁盘文件保留。GitHub Pages、静态 Web ZIP 和当前 Docker 镜像无法独立保存工程。
+工程文档保存在仓库的 `Assets/<工程 ID>/project.json`，生成文件按类型保存在同一工程下。网关可通过 `CANVAS_ASSETS_DIR` 指定其他目录，重启时会继续使用配置的路径。旧浏览器工程不参与自动迁移。应用内删除工程会将其从列表移除，磁盘文件保留。GitHub Pages 和静态 Web ZIP 仍需连接本机网关；自定义端口可在「本地存储」中配置。
+
+新版 Docker 构建内置网关。仓库的 Compose 配置仅向本机发布 `127.0.0.1:3000`，并将宿主机 `./Assets` 挂载到容器的 `/app/Assets`，重建容器后数据仍保留。使用 `docker run` 时，需显式绑定回环端口并挂载 `/app/Assets`。
 
 ### 外部 Agent (MCP) 接入
 

@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
-import { App, Empty, Input, Modal, Popconfirm, Radio, Select, Tag } from "antd";
-import { Check, ChevronRight, Copy, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
+import { App, Alert, Button, Empty, Input, Modal, Popconfirm, Radio, Select, Tag } from "antd";
+import { Check, ChevronRight, Copy, Download, Edit3, Eye, FileText, Image as ImageIcon, ListChecks, Music2, Plus, RotateCcw, RotateCw, Search, Settings2, Square, Trash2, Type, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
@@ -12,7 +12,7 @@ import { previewUrlFor, subscribeImagePreviews, getImagePreviewRevision, uploadI
 import { useCopyText } from "@/hooks/use-copy-text";
 import { retryAssetHydration, useAssetStore, type Asset, type AssetKind } from "@/stores/use-asset-store";
 import { CanvasStorageError } from "./canvas-storage-error";
-import { usePromptTemplateStore, type PromptTemplate, type PromptTemplateType } from "@/stores/use-prompt-template-store";
+import { flushPromptTemplates, retryPromptTemplateHydration, retryPromptTemplatePersist, usePromptTemplateStore, type PromptTemplate, type PromptTemplateType } from "@/stores/use-prompt-template-store";
 import { CANVAS_SIDE_PANEL_MAX_WIDTH, CANVAS_SIDE_PANEL_MIN_WIDTH, CANVAS_SIDE_PANEL_MOTION_MS, useCanvasSidePanelStore } from "@/stores/use-canvas-side-panel-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -550,10 +550,14 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
     const { message } = App.useApp();
     const copyText = useCopyText();
     const templates = usePromptTemplateStore((state) => state.templates);
+    const hydrated = usePromptTemplateStore((state) => state.hydrated);
+    const hydrationError = usePromptTemplateStore((state) => state.hydrationError);
+    const persistError = usePromptTemplateStore((state) => state.persistError);
     const addTemplate = usePromptTemplateStore((state) => state.addTemplate);
     const updateTemplate = usePromptTemplateStore((state) => state.updateTemplate);
     const removeTemplate = usePromptTemplateStore((state) => state.removeTemplate);
     const resetToDefaults = usePromptTemplateStore((state) => state.resetToDefaults);
+    const [retryingSave, setRetryingSave] = useState(false);
 
     const [keyword, setKeyword] = useState("");
     const [typeFilter, setTypeFilter] = useState<TemplateFilterType>("all");
@@ -617,7 +621,7 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
         if (prompt) setFormPrompt(prompt);
     };
 
-    const handleSaveTemplate = () => {
+    const handleSaveTemplate = async () => {
         const trimmedTitle = formTitle.trim();
         const trimmedPrompt = formPrompt.trim();
         if (!trimmedPrompt) {
@@ -625,24 +629,58 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
             return;
         }
         const title = trimmedTitle || (formType === "video" ? t("canvas.sidePanel.videoNode") : t("canvas.sidePanel.imageNode"));
-        if (editingTemplate) {
-            updateTemplate(editingTemplate.id, {
-                title,
-                type: formType,
-                prompt: trimmedPrompt,
-                tags: formTags,
-            });
+        try {
+            if (editingTemplate) {
+                updateTemplate(editingTemplate.id, {
+                    title,
+                    type: formType,
+                    prompt: trimmedPrompt,
+                    tags: formTags,
+                });
+            } else {
+                addTemplate({
+                    title,
+                    type: formType,
+                    prompt: trimmedPrompt,
+                    tags: formTags,
+                });
+            }
+            setModalOpen(false);
+            await flushPromptTemplates();
             message.success(t("common.saved"));
-        } else {
-            addTemplate({
-                title,
-                type: formType,
-                prompt: trimmedPrompt,
-                tags: formTags,
-            });
-            message.success(t("common.saved"));
+        } catch {
+            // Persisted store keeps the pending edits and surfaces persistError with retry.
         }
-        setModalOpen(false);
+    };
+
+    const handleRemoveTemplate = async (id: string) => {
+        try {
+            removeTemplate(id);
+            await flushPromptTemplates();
+            message.success(t("common.deleted"));
+        } catch {
+            // Persisted store keeps the deletion and surfaces persistError with retry.
+        }
+    };
+
+    const handleResetDefaults = async () => {
+        try {
+            resetToDefaults();
+            await flushPromptTemplates();
+        } catch {
+            // Persisted store keeps the reset state and surfaces persistError with retry.
+        }
+    };
+
+    const handleRetryPersist = async () => {
+        setRetryingSave(true);
+        try {
+            await retryPromptTemplatePersist();
+        } catch {
+            // Store retains persistError until retry succeeds.
+        } finally {
+            setRetryingSave(false);
+        }
     };
 
     const handleCardClick = (tpl: PromptTemplate) => {
@@ -656,8 +694,30 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
         );
     };
 
+    if (hydrationError) return <CanvasStorageError messageKey="templates.storageLoadFailed" onRetry={retryPromptTemplateHydration} />;
+    if (!hydrated)
+        return (
+            <p className="p-3 text-sm text-muted-foreground" role="status">
+                {t("templates.storageLoading")}
+            </p>
+        );
+
     return (
         <div className="flex h-full flex-col">
+            {persistError ? (
+                <div className="px-3 pb-2 pt-1">
+                    <Alert
+                        type="error"
+                        showIcon
+                        title={t("templates.storageSaveFailed")}
+                        action={
+                            <Button size="small" loading={retryingSave} icon={<RotateCw className="size-3.5" />} onClick={() => void handleRetryPersist()}>
+                                {t("canvas.retryStorageSave")}
+                            </Button>
+                        }
+                    />
+                </div>
+            ) : null}
             <div className="flex items-center gap-2 px-3 pb-2 pt-1">
                 <Input size="small" allowClear prefix={<Search className="size-3.5 text-stone-400" />} placeholder={t("canvas.sidePanel.searchTemplates")} value={keyword} onChange={(e) => setKeyword(e.target.value)} />
                 <button
@@ -775,10 +835,7 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
                                             okText={t("canvas.sidePanel.remove")}
                                             cancelText={t("common.cancel")}
                                             okButtonProps={{ danger: true }}
-                                            onConfirm={() => {
-                                                removeTemplate(tpl.id);
-                                                message.success(t("common.deleted"));
-                                            }}
+                                            onConfirm={() => void handleRemoveTemplate(tpl.id)}
                                         >
                                             <button
                                                 type="button"
@@ -807,7 +864,7 @@ const CanvasTemplatesTab = memo(function CanvasTemplatesTab({
                     <div className="flex flex-col items-center justify-center pt-12">
                         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={templates.length === 0 ? t("canvas.sidePanel.noTemplates") : t("canvas.sidePanel.noMatchingTemplates")} />
                         {templates.length === 0 ? (
-                            <Popconfirm title={t("canvas.sidePanel.resetDefaultsConfirm")} onConfirm={() => resetToDefaults()}>
+                            <Popconfirm title={t("canvas.sidePanel.resetDefaultsConfirm")} onConfirm={() => void handleResetDefaults()}>
                                 <button
                                     type="button"
                                     className="mt-3 flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold opacity-70 transition hover:opacity-100"

@@ -7,6 +7,7 @@ import { applyCanvasAgentOps, type CanvasAgentOp, type CanvasAgentSnapshot } fro
 import { isSiteTool, runSiteTool } from "@/lib/agent/agent-site-tools";
 import type { CanvasGenerationTask } from "@/lib/canvas/canvas-generation-runs";
 import { activateAgentClient, connectCanvasBridge, disconnectCanvasBridge, discoverAgentConfig, postState, postToolResult, type BridgeToolCall } from "@/services/api/canvas-mcp";
+import { getDefaultGatewayEndpoint, getGatewayEndpoint, subscribeGatewayEndpointChange } from "@/services/gateway-endpoint";
 import { useMcpStore } from "@/stores/use-mcp-store";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import type { CanvasConnection, CanvasNodeData, ContextMenuState, ViewportTransform } from "@/types/canvas";
@@ -41,7 +42,7 @@ export type McpBridgeParams = {
     setContextMenu: Dispatch<SetStateAction<ContextMenuState | null>>;
 };
 
-const DEFAULT_MCP_ENDPOINT = "http://127.0.0.1:17371";
+const DEFAULT_MCP_ENDPOINT = getDefaultGatewayEndpoint();
 
 /**
  * Canvas MCP 协议桥接器：
@@ -313,7 +314,7 @@ export function useMcpBridge(params: McpBridgeParams) {
 
         const attemptConnect = async () => {
             if (disposed) return;
-            const endpoint = (typeof localStorage !== "undefined" && localStorage.getItem("canvas-agent-url")) || DEFAULT_MCP_ENDPOINT;
+            const endpoint = getGatewayEndpoint();
             let token = (typeof localStorage !== "undefined" && localStorage.getItem("canvas-agent-token")) || "";
             const usedCachedToken = Boolean(token);
 
@@ -369,9 +370,19 @@ export function useMcpBridge(params: McpBridgeParams) {
         };
 
         void attemptConnect();
+        const unsubscribeEndpoint = subscribeGatewayEndpointChange(() => {
+            if (disposed) return;
+            disconnectCanvasBridge();
+            if (retryTimer) {
+                clearTimeout(retryTimer);
+                retryTimer = null;
+            }
+            void attemptConnect();
+        });
 
         return () => {
             disposed = true;
+            unsubscribeEndpoint();
             window.removeEventListener("focus", activateFocusedCanvas);
             document.removeEventListener("visibilitychange", activateFocusedCanvas);
             if (retryTimer) {

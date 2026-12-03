@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -146,28 +146,81 @@ test("local workspace persists projects and generated files across gateway resta
         await withServer(async (url) => {
             const response = await fetch(`${url}/canvas`, { headers });
             assert.equal(response.status, 200);
-            const { state } = await response.json() as { state: unknown };
+            const { state, projectRevisions } = (await response.json()) as { state: unknown; projectRevisions: Record<string, string> };
             assert.deepEqual(state, { projects: [project], deletedProjects: [] });
+            assert.equal(typeof projectRevisions[project.id], "string");
+
+            // One broken project directory/JSON must not break the workspace list or saving other healthy projects.
             const blockedId = "blocked-project";
             await mkdir(join(root, blockedId, "project.json"), { recursive: true });
-            const blocked = await fetch(`${url}/canvas`, { headers });
-            // A directory where the file should be is surfaced as an error, never as an empty workspace.
-            assert.equal(blocked.status, 409);
+            const brokenJsonId = "broken-json-project";
+            await mkdir(join(root, brokenJsonId), { recursive: true });
+            await writeFile(join(root, brokenJsonId, "project.json"), "{invalid-json");
+
+            const partial = (await (await fetch(`${url}/canvas`, { headers })).json()) as {
+                state: { projects: Array<{ id: string }> };
+                errors?: Array<{ id: string; status: number }>;
+            };
+            assert.deepEqual(partial.state.projects.map((item) => item.id), [project.id]);
+            assert.equal(partial.errors?.find((item) => item.id === blockedId)?.status, 409);
+            assert.equal(partial.errors?.some((item) => item.id === brokenJsonId), true);
+            assert.equal((await fetch(`${url}/canvas/project?id=${blockedId}`, { headers })).status, 409);
+
+            // Per-project save succeeds for healthy projects despite other broken projects, and enforces per-project revisions.
+            const updatedProject = { ...project, title: "Updated disk canvas" };
+            const saveHealthy = await fetch(`${url}/canvas/project`, {
+                method: "POST",
+                headers: { ...headers, "content-type": "application/json" },
+                body: JSON.stringify({ project: updatedProject, revision: projectRevisions[project.id] }),
+            });
+            assert.equal(saveHealthy.status, 200);
+            const { revision: nextProjectRevision } = (await saveHealthy.json()) as { revision: string };
+            assert.notEqual(nextProjectRevision, projectRevisions[project.id]);
+
+            const staleSave = await fetch(`${url}/canvas/project`, {
+                method: "POST",
+                headers: { ...headers, "content-type": "application/json" },
+                body: JSON.stringify({ project: { ...project, title: "Stale window" }, revision: projectRevisions[project.id] }),
+            });
+            assert.equal(staleSave.status, 409);
+            assert.equal(((await staleSave.json()) as { code?: string }).code, "PROJECT_CONFLICT");
+
+            const replay = await fetch(`${url}/canvas/project`, {
+                method: "POST",
+                headers: { ...headers, "content-type": "application/json" },
+                body: JSON.stringify({ project: updatedProject, revision: projectRevisions[project.id] }),
+            });
+            assert.equal(replay.status, 200);
+            assert.equal(((await replay.json()) as { revision: string }).revision, nextProjectRevision);
+
+            await withServer(async (restartedUrl) => {
+                const restored = await fetch(`${restartedUrl}/canvas/project?id=${project.id}`, { headers });
+                assert.equal(restored.status, 200);
+                assert.equal(((await restored.json()) as { revision: string }).revision, nextProjectRevision);
+            });
+
             await rm(join(root, blockedId), { recursive: true });
-            const { revision } = await (await fetch(`${url}/canvas`, { headers })).json() as { revision: string };
+            await rm(join(root, brokenJsonId), { recursive: true });
             const blockedWrite = join(root, project.id, "videos", "blocked.mp4");
             await mkdir(blockedWrite);
             const failed = await fetch(`${url}${mediaRoute("video:canvas-a/blocked.mp4")}`, { method: "POST", headers: { ...headers, "content-type": "application/octet-stream" }, body: new Uint8Array([1]) });
             assert.equal(failed.status, 409);
-            const deleted = await fetch(`${url}/canvas`, {
+            const deleted = await fetch(`${url}/canvas/delete`, {
                 method: "POST",
                 headers: { ...headers, "content-type": "application/json" },
-                body: JSON.stringify({ revision, state: { projects: [], deletedProjects: [{ id: project.id, deletedAt: "2026-12-02" }] } }),
+                body: JSON.stringify({ deletions: [{ id: project.id, deletedAt: "2026-12-02" }] }),
             });
             assert.equal(deleted.status, 200);
-            const persisted = await (await fetch(`${url}/canvas`, { headers })).json() as { state: { projects: unknown[] } };
+            const saveDeleted = await fetch(`${url}/canvas/project`, {
+                method: "POST",
+                headers: { ...headers, "content-type": "application/json" },
+                body: JSON.stringify({ project: updatedProject, revision: nextProjectRevision }),
+            });
+            assert.equal(saveDeleted.status, 409);
+            assert.equal(((await saveDeleted.json()) as { code?: string }).code, "PROJECT_DELETED");
+            const persisted = (await (await fetch(`${url}/canvas`, { headers })).json()) as { state: { projects: unknown[] } };
             assert.deepEqual(persisted.state.projects, []);
-            assert.deepEqual(JSON.parse(await readFile(join(root, project.id, "project.json"), "utf8")), project);
+            assert.deepEqual(JSON.parse(await readFile(join(root, project.id, "project.json"), "utf8")), updatedProject);
             for (const file of files) {
                 const download = await fetch(`${url}${mediaRoute(file.key)}`, { headers });
                 assert.equal(download.status, 200);

@@ -4,6 +4,7 @@ import { Badge, Button, Card, Radio, Table, Tag } from "antd";
 import { Check, Copy, Radio as RadioIcon, ShieldAlert, Sparkles, Terminal, Wrench } from "lucide-react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
+import { getGatewayEndpoint, resolveGatewayWsUrl, subscribeGatewayEndpointChange } from "@/services/gateway-endpoint";
 import { useMcpStore } from "@/stores/use-mcp-store";
 
 const OMP_CONFIG_SNIPPET = `{
@@ -105,6 +106,7 @@ export default function McpDocsPage() {
     const clientCount = useMcpStore((state) => state.clientCount);
     const [selectedClient, setSelectedClient] = useState<"omp" | "antigravity">("omp");
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const [gatewayEndpoint, setGatewayEndpointState] = useState(getGatewayEndpoint);
     const [gatewayStatus, setGatewayStatus] = useState<{
         online: boolean;
         clients: number;
@@ -114,8 +116,10 @@ export default function McpDocsPage() {
     useEffect(() => {
         let active = true;
         const probeGateway = async () => {
+            const endpoint = getGatewayEndpoint();
+            setGatewayEndpointState(endpoint);
             try {
-                const res = await fetch("http://127.0.0.1:17371/health");
+                const res = await fetch(`${endpoint}/health`);
                 if (!res.ok) throw new Error("gateway offline");
                 const data = (await res.json()) as { ok?: boolean; clients?: number; hasCanvas?: boolean };
                 if (active && data.ok) {
@@ -143,9 +147,11 @@ export default function McpDocsPage() {
 
         void probeGateway();
         const timer = setInterval(probeGateway, 3000);
+        const unsubscribe = subscribeGatewayEndpointChange(() => void probeGateway());
         return () => {
             active = false;
             clearInterval(timer);
+            unsubscribe();
         };
     }, []);
 
@@ -154,7 +160,18 @@ export default function McpDocsPage() {
     const activeClients = gatewayStatus ? gatewayStatus.clients : clientCount;
     const hasCanvas = gatewayStatus ? gatewayStatus.hasCanvas : connected;
     const badgeStatus = isOnline ? "success" : "warning";
-    const badgeText = isOnline ? (hasCanvas || activeClients > 0 ? (isZh ? `已连接 (${activeClients} 画布)` : `Connected (${activeClients})`) : isZh ? "服务运行中 (等待打开画布)" : "Running (Ready)") : isZh ? "未连接 (端口 17371)" : "Offline (17371)";
+    const wsDisplayUrl = resolveGatewayWsUrl(gatewayEndpoint, "/canvas-bridge");
+    const badgeText = isOnline
+        ? hasCanvas || activeClients > 0
+            ? isZh
+                ? `已连接 (${activeClients} 画布)`
+                : `Connected (${activeClients})`
+            : isZh
+              ? "服务运行中 (等待打开画布)"
+              : "Running (Ready)"
+        : isZh
+          ? `未连接 (${gatewayEndpoint})`
+          : `Offline (${gatewayEndpoint})`;
 
     const handleCopy = (key: string, text: string) => {
         copyText(text);
@@ -212,7 +229,7 @@ export default function McpDocsPage() {
                                 {isZh ? "本地网关状态：" : "Gateway Status: "}
                                 <Badge status={badgeStatus} text={badgeText} />
                             </div>
-                            <div className="text-[11px] text-stone-400">ws://127.0.0.1:17371/canvas-bridge</div>
+                            <div className="text-[11px] text-stone-400">{wsDisplayUrl}</div>
                         </div>
                     </div>
                 </div>

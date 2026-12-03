@@ -1069,7 +1069,7 @@ function AwesomeCanvasPage({ projectId }: { projectId: string }) {
                     onRedo={redoCanvas}
                 />
 
-                <CanvasSaveError className="pointer-events-auto absolute inset-x-2 top-16 z-50 mx-auto w-fit max-w-[calc(100%-1rem)]" />
+                <CanvasSaveError projectId={projectId} className="pointer-events-auto absolute inset-x-2 top-16 z-50 mx-auto w-fit max-w-[calc(100%-1rem)]" />
                 <AwesomeCanvas
                     containerRef={containerRef}
                     viewport={viewport}

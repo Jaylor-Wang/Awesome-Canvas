@@ -223,6 +223,7 @@ function setCors(req: Request, res: Response, config: CanvasAgentConfig) {
     res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-agent-token,x-canvas-media-type");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
     res.setHeader("Access-Control-Allow-Private-Network", "true");
+    res.setHeader("Access-Control-Max-Age", "600");
     res.setHeader("Vary", "Origin");
     return true;
 }

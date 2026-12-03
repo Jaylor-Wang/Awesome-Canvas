@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -15,9 +15,15 @@ const recordFiles = new Map([["infinite-canvas:asset_store", "catalog.json"], ["
 type Project = { id: string; [key: string]: unknown };
 type Deletion = { id: string; deletedAt: string };
 type CanvasState = { projects: Project[]; deletedProjects: Deletion[] };
+type ProjectReadError = { id: string; status: number; error: string };
+type CanvasReadResult = CanvasState & { projectRevisions: Record<string, string>; errors: ProjectReadError[] };
 
 class StorageError extends Error {
-    constructor(readonly status: number, message: string) {
+    constructor(
+        readonly status: number,
+        message: string,
+        readonly code?: string,
+    ) {
         super(message);
     }
 }
@@ -74,6 +80,10 @@ export function createWorkspaceStorage(rootPath: string) {
     let revision = randomUUID();
     let pending: Promise<unknown> = Promise.resolve();
 
+    function projectRevision(project: Project) {
+        return createHash("sha256").update(JSON.stringify(project)).digest("hex");
+    }
+
     function register(method: "get" | "post", path: string, handle: (req: Request, res: Response) => Promise<unknown>) {
         router[method](path, async (req, res) => {
             res.setHeader("Cache-Control", "no-store");
@@ -83,7 +93,10 @@ export function createWorkspaceStorage(rootPath: string) {
                 await handle(req, res);
             } catch (error) {
                 if (res.headersSent || res.destroyed) return;
-                res.status(error instanceof StorageError ? error.status : 500).json({ error: error instanceof StorageError ? error.message : "Local workspace I/O failed" });
+                res.status(error instanceof StorageError ? error.status : 500).json({
+                    error: error instanceof StorageError ? error.message : "Local workspace I/O failed",
+                    ...(error instanceof StorageError && error.code ? { code: error.code } : {}),
+                });
             }
         });
     }
@@ -94,24 +107,112 @@ export function createWorkspaceStorage(rootPath: string) {
         return result;
     }
 
-    async function readCanvas(): Promise<CanvasState> {
-        const deletedProjects = await readJson<Deletion[]>(deletedPath) ?? [];
+    async function readDeletedProjects() {
+        return (await readJson<Deletion[]>(deletedPath)) ?? [];
+    }
+
+    async function readProjectFile(id: string): Promise<Project | null> {
+        const folder = join(root, id);
+        if (!(await directory(folder, false))) return null;
+        const project = await readJson<Project>(join(folder, "project.json"));
+        if (project && project.id !== id) throw new StorageError(409, "Project ID does not match its directory");
+        return project;
+    }
+
+    async function readCanvas(): Promise<CanvasReadResult> {
+        const deletedProjects = await readDeletedProjects();
         const deletedIds = new Set(deletedProjects.map(({ id }) => id));
         const projects: Project[] = [];
+        const revisions: Record<string, string> = Object.create(null);
+        const errors: ProjectReadError[] = [];
         for (const entry of await readdir(root, { withFileTypes: true })) {
             if (!entry.isDirectory() || !checkId(entry.name) || deletedIds.has(entry.name)) continue;
-            const project = await readJson<Project>(join(root, entry.name, "project.json"));
-            if (project) {
-                if (project.id !== entry.name) throw new StorageError(409, "Project ID does not match its directory");
-                projects.push(project);
+            try {
+                const project = await readProjectFile(entry.name);
+                if (project) {
+                    projects.push(project);
+                    revisions[project.id] = projectRevision(project);
+                }
+            } catch (error) {
+                errors.push({
+                    id: entry.name,
+                    status: error instanceof StorageError ? error.status : 500,
+                    error: error instanceof Error ? error.message : "Failed to read project",
+                });
             }
         }
         projects.sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")));
-        return { projects, deletedProjects };
+        return { projects, deletedProjects, projectRevisions: revisions, errors };
     }
 
     register("get", "/", async (_req, res) => res.json({ root }));
-    register("get", "/canvas", (_req, res) => serialize(async () => res.json({ revision, state: await readCanvas() })));
+    register("get", "/canvas", (_req, res) =>
+        serialize(async () => {
+            const { projects, deletedProjects, projectRevisions: revisions, errors } = await readCanvas();
+            res.json({
+                revision,
+                state: { projects, deletedProjects },
+                projectRevisions: revisions,
+                ...(errors.length ? { errors } : {}),
+            });
+        }),
+    );
+    register("get", "/canvas/project", (req, res) =>
+        serialize(async () => {
+            const id = String(req.query.id ?? "");
+            if (!checkId(id)) throw new StorageError(400, "Invalid project ID");
+            const deletedProjects = await readDeletedProjects();
+            if (deletedProjects.some((item) => item.id === id)) throw new StorageError(404, "Project deleted", "PROJECT_DELETED");
+            const project = await readProjectFile(id);
+            if (!project) return void res.status(404).json({ error: "Project not found" });
+            res.json({ revision: projectRevision(project), project });
+        }),
+    );
+    register("post", "/canvas/project", (req, res) =>
+        serialize(async () => {
+            const project = req.body?.project as Project | undefined;
+            if (!project || typeof project !== "object" || !checkId(project.id)) throw new StorageError(400, "Invalid project payload");
+            const deletedProjects = await readDeletedProjects();
+            if (deletedProjects.some((item) => item.id === project.id)) {
+                throw new StorageError(409, "Project was deleted in another window.", "PROJECT_DELETED");
+            }
+            if (req.body?.force !== true) {
+                const current = await readProjectFile(project.id);
+                const currentRevision = current ? projectRevision(current) : null;
+                const nextRevision = projectRevision(project);
+                if (current && nextRevision === currentRevision) {
+                    return void res.json({ ok: true, revision: currentRevision });
+                }
+                if ((req.body?.revision ?? null) !== currentRevision) {
+                    throw new StorageError(409, "Project changed in another window. Reload or explicitly overwrite it.", "PROJECT_CONFLICT");
+                }
+            }
+            const folder = join(root, project.id);
+            await directory(folder, true);
+            await writeJson(join(folder, "project.json"), project);
+            const nextRevision = projectRevision(project);
+            revision = randomUUID();
+            res.json({ ok: true, revision: nextRevision });
+        }),
+    );
+    register("post", "/canvas/delete", (req, res) =>
+        serialize(async () => {
+            const deletions = req.body?.deletions as Deletion[] | undefined;
+            if (!Array.isArray(deletions) || deletions.some((item) => !checkId(item?.id) || typeof item?.deletedAt !== "string")) {
+                throw new StorageError(400, "Invalid project deletions");
+            }
+            const previous = await readDeletedProjects();
+            const merged = new Map(previous.map((item) => [item.id, item]));
+            for (const item of deletions) {
+                const existing = merged.get(item.id);
+                if (!existing || item.deletedAt >= existing.deletedAt) merged.set(item.id, { id: item.id, deletedAt: item.deletedAt });
+            }
+            const nextDeletions = [...merged.values()];
+            if (JSON.stringify(previous) !== JSON.stringify(nextDeletions)) await writeJson(deletedPath, nextDeletions);
+            revision = randomUUID();
+            res.json({ ok: true, deletedProjects: nextDeletions });
+        }),
+    );
     register("post", "/canvas", (req, res) => serialize(async () => {
         if (req.body?.revision !== revision) throw new StorageError(409, "Workspace changed in another window. Retry saving.");
         const state = req.body?.state as CanvasState | undefined;
