@@ -1,65 +1,38 @@
 # AGENTS.md
 
-本文档用于约束本项目中的 AI / 自动化开发行为。默认遵循本文件；若用户当前消息提出明确例外要求，以用户当前消息为准。
+本文件约束项目内的 AI 与自动化开发；用户当前消息明确指定的例外优先。
 
-## 基本原则
+## 开发原则
 
-- **先读后改，最小改动**：先读现有代码，优先沿用已有结构和写法。写代码保持最少行数，能简单实现就不要引入复杂抽象。
-- **成熟库优先**：通用协议、解析、加密、压缩等能力优先使用成熟稳定的依赖库，不手写底层重复轮子。
-- **只做当前需求**：不为假想场景编写大量防御性分支；修改本地持久化 key（IndexedDB / `localStorage`）或导入导出格式前需先与用户确认。
-- **开发工具规范（AST 优先）**：
-  - 代码检索与结构分析优先使用 AST 工具（如 `ast-grep`）与 LSP。
-  - 精确语法级重构优先使用 AST 工具，避免盲目正则表达式或全文本覆写。
-- **按需构建验证**：日常小改动无需自动执行全量构建或测试，由用户自主掌控；涉及安全边界、核心状态或公共契约变更时，按用户要求运行最小范围 `typecheck` 与单测。
-- **工作区保护**：已有用户改动不得回滚或覆盖，严禁擅自修改无关文件。
+- 先读后改，沿用现有结构，只做当前需求；不引入无必要的抽象或防御性分支，不改无关文件，不覆盖或回滚用户改动。
+- 通用协议、解析、加密、压缩优先使用成熟库。代码导航优先用 LSP 和 `ast-grep`，语法级重构优先用 AST，避免盲目正则替换或整文件覆写。
+- 小改动不自动跑全量构建或测试。涉及安全边界、核心状态或公共契约时，按用户要求运行最小范围的 `typecheck` 与单测。
+- 修改本地持久化键（如 IndexedDB、`localStorage`）或导入导出格式，或新增、调整超时、重试、并发、文件体积等边界值前，先向用户说明并确认。
+- 本地测试与排查不得关闭用户已打开的浏览器窗口或标签页。
 
-## 技术架构与目录约定
+## 架构与数据
 
-- **`web/`**：前端工作台（React 19 + Vite 7 + Tailwind 4 + Zustand 5 + Ant Design 6）。
-- **`canvas-mcp/`**：内置 MCP 服务端与全双工 WebSocket 网关，向外部智能体暴露标准原子工具与画布资源。
-- **`canvas-proxy/`**：可选本地 CORS 转发网关，仅在第三方 API 跨域限制时使用，非系统强依赖。
-- **`docs/`**：项目使用与架构文档。
-- **注**：本项目全面采用内置原子节点与标准 MCP 外部控制，无第三方节点插件市场与插件面板（仅保留渠道内用户自写的模型适配脚本 `model-plugin.ts`）。
+- `web/` 是前端（React 19、Vite 7、Tailwind 4、Zustand 5、Ant Design 6）；`canvas-mcp/` 提供标准 MCP 工具和画布资源；`canvas-proxy/` 仅在第三方 API 跨域受限时按需使用；`docs/` 存放使用与架构文档。
+- 坚持本地单用户，不引入云同步、多租户、多人协同或 CRDT 状态漫游。工程、生成记录与文件、资产库和提示词模板由本机 `canvas-mcp` 写入磁盘，默认 `Assets/`，可用 `CANVAS_ASSETS_DIR` 覆盖。`localStorage` 仅存模型渠道、API Key、界面偏好等浏览器配置，不存工程或素材。
+- 模型请求集中在 `web/src/services/api/`，由前端直连用户配置的提供商，不假设私有业务后端。
+- 使用内置原子节点，外部扩展仅走标准 MCP。不引入第三方节点插件、市场、面板或扩展体系。渠道内的 `model-plugin.ts` 仅允许用户显式配置；导入含脚本的配置文件须经用户二次确认。
 
-## 前端与画布 UI 规范
+## 前端与画布 UI
 
-- **状态管理**：全局/跨页面状态统一放在 `web/src/stores/`，组件直接通过 store 获取，严禁层层透传 props。
-- **数据持久化**：画布工程、生成记录、生成文件、资产库和提示词模板统一通过本机 `canvas-mcp` 网关写入磁盘，默认根目录为 `Assets/`，可用 `CANVAS_ASSETS_DIR` 覆盖。`localStorage` 仅用于模型渠道、API Key 和界面偏好等浏览器配置，不用于保存工程或素材。
-- **外部 API 请求**：统一放在 `web/src/services/api/`，由前端直连各模型提供商，不假设私有业务后端。
-- **通用动作抽取**：重复出现的 UI 动作（如复制提示、下载导出、统一确认弹窗）抽成 `web/src/hooks/` 全局 hook。
-- **主题与视觉遵循**：
-  - 严禁硬编码颜色，严格遵循 `canvasThemes` 与 `useThemeStore` 主题变量。
-  - 画布工具栏与顶栏采用极简扁平风格：无边框、无阴影、无胶囊背景，弱化按钮感，融入背景。
-  - 操作按钮默认透明无底色，仅保留轻微 hover 反馈；灰色 `activeBg` 仅用于明确的选中态高亮，切忌作为普通装饰底色。
-  - 非图片缩略图直接展示图标，不加多余灰色背景底色。
+- 全局和跨页面状态放在 `web/src/stores/`，组件直接读取 store，不层层透传 props。复制提示、下载导出、确认弹窗等重复动作抽到 `web/src/hooks/`。
+- 颜色使用 `canvasThemes` 与 `useThemeStore`，不得硬编码。画布工具栏与顶栏保持扁平，不加边框、阴影或胶囊背景。
+- 按钮默认透明，仅有轻微 hover 反馈；`activeBg` 仅用于明确选中态。非图片缩略图直接显示图标，不加灰底。
 
-## MCP 规范
+## MCP 与本地安全
 
-- **标准协议与客户端生态**：
-  - 基于标准 Model Context Protocol（MCP）stdio 协议规范实现，底层通用兼容所有标准 MCP 客户端。
-  - 项目官方文档、调试脚本与工作流重点针对 **OMP** 与 **Antigravity** 进行了深度优化与官方支持。
-- **双层架构与通信链路**：
-  - **常驻网关（Gateway）**：`canvas-mcp` 常驻服务默认监听 `127.0.0.1:17371`，前端画布通过全双工 WebSocket（`/canvas-bridge`）直连，实现毫秒级工具派发与状态同步。
-  - **Stdio 适配器**：外部 Agent 统一执行 `node <path>/canvas-mcp/dist/index.js mcp [--core]`，以 stdio 子进程方式运行并把指令桥接至常驻网关。
-- **工具集分层与资源直供**：
-  - 工具暴露模式按 `CLI 参数（--core / --all） > CANVAS_MCP_MODE > canvas-agent.json（mode）` 解析，默认主推 `core` 精简核心工具集（10 个高频原子工具），防止大模型上下文膨胀与幻觉；工具超时跟随 `timeoutSeconds` 配置动态生效。
-  - 画布状态优先通过标准 MCP Resources（`canvas://current/state` 与 `canvas://current/selection`）由网关内存快照直供，避免额外的 tool call 轮次消耗。
-- **写操作原子化与 Undo 保护**：
-  - 外部 Agent 执行批量写入统一调用 `canvas_apply_ops`，前端自动保存前置快照并弹出更新提示（`message.info`），支持通过全局快捷键 `Ctrl+Z` 或顶栏历史菜单随时回滚，撤销后即时回刷 Agent 状态。
-- **本地安全红线**：
-  - `canvas-mcp` 与 `canvas-proxy` 仅绑定 `127.0.0.1`，严格执行显式 Origin 白名单与常量时间 Token 校验（严禁对未知 Origin 放行 `/config` 或自动持久化写入 `origins`）。
-  - `canvas-proxy` 默认拦截回环、私网与云元数据目标（含重定向跳转）并限制单次请求体体积。
+- `canvas-mcp` 默认监听 `127.0.0.1:17371`，前端经 `/canvas-bridge` 全双工 WebSocket 直连。外部 Agent 以 `node <path>/canvas-mcp/dist/index.js mcp [--core]` 启动 stdio 适配器并桥接网关；兼容标准 MCP 客户端，官方文档、调试脚本和工作流重点支持 OMP 与 Antigravity。
+- 工具模式优先级：CLI（`--core` / `--all`）> `CANVAS_MCP_MODE` > `canvas-agent.json` 的 `mode`。默认 `core`（10 个高频原子工具），`timeoutSeconds` 动态生效。优先从网关快照读取 `canvas://current/state` 和 `canvas://current/selection`，避免额外工具调用。
+- Agent 批量写入统一走 `canvas_apply_ops`；前端保存前置快照并用 `message.info` 提示，允许 `Ctrl+Z` 或顶栏历史菜单撤销，撤销后立即同步 Agent 状态。
+- `canvas-mcp` 与 `canvas-proxy` 仅绑定 `127.0.0.1`，执行显式 Origin 白名单与常量时间 Token 校验。不得向未知 Origin 放行 `/config`，也不得自动将其写入 `origins`。
+- `canvas-proxy` 默认拦截回环、私网及云元数据目标（含重定向），并限制单次请求体大小。
 
-## 发版本与 Release 规范
+## 升版与发布
 
-- **版本三处统一**：每次升版必须同时更新根目录 `VERSION`、`web/package.json`、`canvas-mcp/package.json`。
-- **CHANGELOG 整理**：将 `CHANGELOG.md` 的 `Unreleased` 条目整理至最新版本号标题下，并保留空的 `## Unreleased`。
-- **提交与标签**：所有改动提交后打上对应 Git Tag（例如 `v0.21.0`），推送到 GitHub。
-- **Release 资产**：发布 Release 时必须包含版本化 Web 生产包（`awesome-canvas-vX.Y.Z-web.zip`），由 CI 流水线自动打包上传。
-
-## 项目注意事项
-
-- **纯本地单用户原则**：工程与资产默认保存在本机磁盘，API Key 保存在浏览器配置中，模型请求发往用户配置的提供商；严禁引入云同步、多租户、多人协同与 CRDT 状态漫游等复杂设计，坚守极致轻量的个人创作工作台定位。
-- **免插件系统包袱**：扩展能力统一收敛至标准 Model Context Protocol（MCP），严禁引入第三方前端节点插件市场或外部插件扩展体系；渠道内自定义模型脚本仅限用户显式配置，导入含脚本的配置文件时必须经用户二次确认。
-- **单用户环境尊重**：本地测试与排查时严禁关闭用户已打开的浏览器窗口或标签页。
-- **边界参数变更沟通**：新增或修改超时、重试、并发、文件体积等边界值前，必须向用户明确说明并取得确认。
+- 「升版」带目标版本时，在根目录运行 `node scripts/set-version.mjs <版本号>`；未带版本时，读取当前版本并请用户确认目标，不自行决定。
+- 脚本只同步 `VERSION`、`web` 与 `canvas-mcp` 的包清单和 npm 锁文件；`node scripts/set-version.mjs --check` 只读校验。`CHANGELOG.md` 单独整理：将 `Unreleased` 条目移到新版本标题下，保留空的 `## Unreleased`。
+- 仅按用户明确授权执行提交、推送或创建 Release。「升版」本身不授权这些操作。发布时先提交，再打 `vX.Y.Z` 标签并推送；Release 必须附上 CI 打包上传的 `awesome-canvas-vX.Y.Z-web.zip`。
